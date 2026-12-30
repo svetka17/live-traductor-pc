@@ -34,10 +34,12 @@ sealed class HyTranslator : ITranslator
         {
             ContextSize = 2048, GpuLayerCount = vulkan ? 32 : 0, Threads = threads, BatchThreads = threads
         };
+        // In LLamaSharp 1.1.2 LoadFromFile uses ANSI on Windows. The splits API
+        // explicitly passes UTF-8 to llama.cpp, including for a single GGUF.
         try
         {
             if (vulkan) options.Devices = ["Vulkan0"];
-            weights = LLamaWeights.LoadFromFile(options);
+            weights = LLamaWeights.LoadFromSplits(options, [file]);
             Console.Error.WriteLine(vulkan ? "mt_requested=Vulkan0" : "mt_requested=CPU");
         }
         catch (Exception ex) when (vulkan && ex is not OutOfMemoryException)
@@ -45,9 +47,10 @@ sealed class HyTranslator : ITranslator
             Console.Error.WriteLine("vulkan_unavailable=1 fallback=CPU");
             options.Devices = [];
             options.GpuLayerCount = 0;
-            weights = LLamaWeights.LoadFromFile(options);
+            weights = LLamaWeights.LoadFromSplits(options, [file]);
         }
-        executor = new StatelessExecutor(weights, options) { ApplyTemplate = false };
+        try { executor = new StatelessExecutor(weights, options) { ApplyTemplate = false }; }
+        catch { weights.Dispose(); throw; }
     }
 
     public async Task<string> TranslateAsync(string text, CancellationToken token)

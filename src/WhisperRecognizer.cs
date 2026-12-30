@@ -13,8 +13,12 @@ sealed class WhisperRecognizer : IRecognizer
 
     public WhisperRecognizer(string file, int threads, string language)
     {
-        factory = WhisperFactory.FromPath(file, new WhisperFactoryOptions { UseGpu = false });
-        processor = factory.CreateBuilder().WithLanguage(language).WithThreads(threads).WithNoContext().Build();
+        // Open via .NET so the native file API never has to encode a Windows path.
+        var stream = File.OpenRead(file);
+        try { factory = WhisperFactory.FromStream(stream, new WhisperFactoryOptions { UseGpu = false }, leaveOpen: false); }
+        catch { stream.Dispose(); throw; }
+        try { processor = factory.CreateBuilder().WithLanguage(language).WithThreads(threads).WithNoContext().Build(); }
+        catch { factory.Dispose(); throw; }
     }
 
     public async Task<string> RecognizeAsync(float[] samples, Action firstSegment, CancellationToken token)

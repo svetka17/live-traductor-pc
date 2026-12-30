@@ -40,6 +40,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python qa/check.py 'artifacts/Проверка пути/LiveTraductor.exe'
       - name: Prepare anonymous model downloads and synthetic WAV
+        id: prepare
         shell: pwsh
         run: |
           ./scripts/Get-Models.ps1 -AppDir 'artifacts/Проверка пути' -Profile All
@@ -54,11 +55,13 @@ jobs:
           Get-CimInstance Win32_Processor | Select-Object Name,NumberOfLogicalProcessors
           python qa/check.py 'artifacts/Проверка пути/LiveTraductor.exe' artifacts/prueba.wav artifacts/greeting.wav
       - name: Exercise speech queue and warmed INT8 session without accessing hardware
+        if: "!cancelled() && steps.prepare.outcome == 'success'"
         shell: pwsh
         run: |
           python qa/session.py 'artifacts/Проверка пути/LiveTraductor.exe' artifacts/greeting.wav
 
       - name: Verify the GUI against a synthetic WAV using local models
+        if: "!cancelled() && steps.prepare.outcome == 'success'"
         shell: pwsh
         run: |
           Copy-Item -LiteralPath 'artifacts/Проверка пути/models' -Destination 'artifacts/Панель WPF/models' -Recurse
