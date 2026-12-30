@@ -28,6 +28,22 @@ try
         }
         return 0;
     }
+    if (args is ["--live" or "--replay", ..])
+    {
+        bool live = args[0] == "--live";
+        bool liveTranslate = args[^1] != "--transcribe";
+        if (!liveTranslate) args = args[..^1];
+        if (live && !OperatingSystem.IsWindows()) throw new InvalidDataException("Для WASAPI нужна Windows.");
+        if (live && (args is not ["--live", "loopback" or "mic", _, ..] || args.Length > 4)
+            || !live && args.Length != 2)
+            throw new InvalidDataException("Проверьте параметры --live или --replay.");
+        int seconds = 0;
+        if (args.Length == 4 && (!int.TryParse(args[3], out seconds) || seconds is < 1 or > 3600))
+            throw new InvalidDataException("Укажите длительность от 1 до 3600 секунд.");
+        using var pipeline = new Session(true, liveTranslate, profile, total);
+        await LivePipeline.RunAsync(live ? args[1] : "replay", live ? args[2] : args[1], seconds, pipeline, cancel.Token);
+        return 0;
+    }
     if (args is ["--session"] or ["--wav-session"] or ["--wav-session", "--transcribe"])
     {
         var audio = args[0] == "--wav-session";
@@ -58,6 +74,7 @@ try
 
     if (args is ["--help"])
     {
+        Console.WriteLine("LiveTraductor [PROFILE] (--live (loopback | mic) (default | ID) [seconds] | --replay FILE) [--transcribe]");
         Console.WriteLine("LiveTraductor --devices | --probe (loopback | mic) (default | ID) [seconds]");
         Console.WriteLine("LiveTraductor [--hy | --opus | --tiny | --vulkan] [--session | --wav-session | --text \"Buenos días\" | --wav FILE [--transcribe]] [--repeat N]");
         return 0;

@@ -27,6 +27,7 @@ sealed class OpusTranslator : ITranslator
         tokenizer = SentencePieceTokenizer.Create(spm, false, false);
         vocab = JsonSerializer.Deserialize<Dictionary<string, int>>(File.ReadAllBytes(FilePath("vocab.json")))!;
         foreach (var (piece, id) in vocab) pieces[id] = piece;
+        OrtEnv.Instance().DisableTelemetryEvents();
         using var options = new SessionOptions { IntraOpNumThreads = threads, InterOpNumThreads = 1 };
         encoder = new InferenceSession(FilePath("encoder_model_quantized.onnx"), options);
         try { decoder = new InferenceSession(FilePath("decoder_model_quantized.onnx"), options); }
@@ -37,6 +38,7 @@ sealed class OpusTranslator : ITranslator
 
     public Task<string> TranslateAsync(string text, CancellationToken token)
     {
+        if (text.Length > 400) throw new InvalidDataException("Сократите исходную фразу.");
         var ids = tokenizer.EncodeToTokens(text.Normalize(NormalizationForm.FormKC), out _)
             .Select(t => (long)vocab.GetValueOrDefault(t.Value, 1)).Append(0L).ToArray();
         if (ids.Length > 256) throw new InvalidDataException("Сократите исходную фразу.");

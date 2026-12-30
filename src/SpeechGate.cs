@@ -1,0 +1,116 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Threading.Channels;
+
+readonly record struct Utterance(long Id, float[] Audio, long SpeechEnd);
+
+// PCM16 at 16 kHz. Keep callbacks independent of both inference and console I/O.
+sealed class SpeechGate
+{
+    const int FrameSize = 320; // 20 ms
+    const int MinSpeechFrames = 6, QuietFrames = 22, PreRollFrames = 10;
+    readonly object sync = new();
+    readonly Channel<Utterance> queue = Channel.CreateBounded<Utterance>(
+        new BoundedChannelOptions(2) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
+    readonly float[] frame = new float[FrameSize];
+    readonly Queue<float> lead = new(PreRollFrames * FrameSize);
+    readonly List<float> active = new(16000 * 12);
+    int position, voiced, quiet;
+    long lastVoice, lastCallback, sequence, dropped;
+    public long Dropped => Interlocked.Read(ref dropped);
+    public ChannelReader<Utterance> Reader => queue.Reader;
+
+    public void Push(byte[] buffer, int length) =>
+        Push(MemoryMarshal.Cast<byte, short>(buffer.AsSpan(0, length)), Stopwatch.GetTimestamp());
+
+    public void Push(ReadOnlySpan<short> pcm, long now)
+    {
+        lock (sync)
+        {
+            lastCallback = now;
+            for (int i = 0; i < pcm.Length; i++)
+            {
+                frame[position++] = pcm[i] / 32768f;
+                if (position != FrameSize) continue;
+                position = 0;
+                long end = now - (pcm.Length - i - 1) * Stopwatch.Frequency / 16000;
+                OnFrame(end);
+            }
+        }
+    }
+
+    void OnFrame(long end)
+    {
+        double energy = 0;
+        foreach (float sample in frame) energy += sample * sample;
+        // RMS -42 dBFS, an initial energy gate, not a speech classifier.
+        if (energy >= FrameSize * 0.008 * 0.008)
+        {
+            if (voiced == 0)
+            {
+                active.AddRange(lead);
+                lead.Clear();
+            }
+            voiced++;
+            quiet = 0;
+            lastVoice = end;
+        }
+        else if (voiced == 0)
+        {
+            foreach (float sample in frame)
+            {
+                if (lead.Count == PreRollFrames * FrameSize) lead.Dequeue();
+                lead.Enqueue(sample);
+            }
+            return;
+        }
+        else quiet++;
+
+        active.AddRange(frame);
+        if (quiet >= QuietFrames || active.Count >= 12 * 16000) FinalizeClip();
+    }
+
+    void FinalizeClip()
+    {
+        if (voiced >= MinSpeechFrames)
+        {
+            long id = ++sequence;
+            if (!queue.Writer.TryWrite(new Utterance(id, active.ToArray(), lastVoice)))
+                Interlocked.Increment(ref dropped);
+        }
+        active.Clear();
+        quiet = voiced = 0;
+    }
+
+    // Loopback can stop producing callbacks instead of sending zero-valued samples.
+    public void Tick() => Tick(Stopwatch.GetTimestamp());
+    public void Tick(long now)
+    {
+        lock (sync)
+        {
+            if (Stopwatch.GetElapsedTime(lastCallback, now).TotalMilliseconds >= 440)
+                Flush();
+        }
+    }
+
+    void Flush()
+    {
+        if (position > 0)
+        {
+            Array.Clear(frame, position, FrameSize - position);
+            OnFrame(lastCallback);
+            position = 0;
+        }
+        FinalizeClip();
+        lead.Clear();
+    }
+
+    public void Complete()
+    {
+        lock (sync)
+        {
+            Flush();
+            queue.Writer.TryComplete();
+        }
+    }
+}
