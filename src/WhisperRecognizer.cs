@@ -11,10 +11,10 @@ sealed class WhisperRecognizer : IRecognizer
     private readonly WhisperFactory factory;
     private readonly WhisperProcessor processor;
 
-    public WhisperRecognizer(string file, int threads)
+    public WhisperRecognizer(string file, int threads, string language)
     {
         factory = WhisperFactory.FromPath(file, new WhisperFactoryOptions { UseGpu = false });
-        processor = factory.CreateBuilder().WithLanguage("es").WithThreads(threads).WithNoContext().Build();
+        processor = factory.CreateBuilder().WithLanguage(language).WithThreads(threads).WithNoContext().Build();
     }
 
     public async Task<string> RecognizeAsync(float[] samples, Action firstSegment, CancellationToken token)

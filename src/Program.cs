@@ -13,6 +13,12 @@ try
         profile = args[0];
         args = args[1..];
     }
+    var pair = Direction.Default;
+    if (args is ["--pair", var languagePair, ..])
+    {
+        pair = Direction.Parse(languagePair);
+        args = args[2..];
+    }
     if (args is ["--devices"] or ["--probe", ..])
     {
         if (!OperatingSystem.IsWindows()) throw new InvalidDataException("Для WASAPI нужна Windows.");
@@ -40,14 +46,14 @@ try
         int seconds = 0;
         if (args.Length == 4 && (!int.TryParse(args[3], out seconds) || seconds is < 1 or > 3600))
             throw new InvalidDataException("Укажите длительность от 1 до 3600 секунд.");
-        using var pipeline = new Session(true, liveTranslate, profile, total);
+        using var pipeline = new Session(true, liveTranslate, profile, total, pair);
         await LivePipeline.RunAsync(live ? args[1] : "replay", live ? args[2] : args[1], seconds, pipeline, cancel.Token);
         return 0;
     }
     if (args is ["--session"] or ["--wav-session"] or ["--wav-session", "--transcribe"])
     {
         var audio = args[0] == "--wav-session";
-        using var stream = new Session(audio, args.Length == 1, profile, total);
+        using var stream = new Session(audio, args.Length == 1, profile, total, pair);
         await stream.WarmUpAsync(cancel.Token);
         while (await Console.In.ReadLineAsync(cancel.Token) is { } line)
         {
@@ -74,6 +80,7 @@ try
 
     if (args is ["--help"])
     {
+        Console.WriteLine("После профиля можно задать --pair es-ru, en-ru, ru-es, ru-en, es-en или en-es.");
         Console.WriteLine("LiveTraductor [PROFILE] (--live (loopback | mic) (default | ID) [seconds] | --replay FILE) [--transcribe]");
         Console.WriteLine("LiveTraductor --devices | --probe (loopback | mic) (default | ID) [seconds]");
         Console.WriteLine("LiveTraductor [--hy | --opus | --tiny | --vulkan] [--session | --wav-session | --text \"Buenos días\" | --wav FILE [--transcribe]] [--repeat N]");
@@ -102,7 +109,7 @@ try
         if (string.IsNullOrEmpty(input)) throw new InvalidDataException("Пустая фраза.");
     }
 
-    using var session = new Session(wav, translate, profile, total);
+    using var session = new Session(wav, translate, profile, total, pair);
     for (int i = 1; i <= repeat; ++i)
         await session.ProcessAsync(input, samples, cancel.Token, wav ? "file" : "text");
     return 0;

@@ -3,10 +3,11 @@ using System.Diagnostics;
 static class LivePipeline
 {
     public static async Task RunAsync(string kind, string selector, int seconds, Session session,
-        CancellationToken token)
+        CancellationToken token, Action<CaptureState>? meter = null, bool warm = true,
+        CancellationToken endCapture = default)
     {
         var gate = new SpeechGate();
-        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, endCapture);
         long reported = 0;
         void Report()
         {
@@ -31,7 +32,7 @@ static class LivePipeline
             finally { lifetime.Cancel(); }
         }
 
-        await session.WarmUpAsync(token);
+        if (warm) await session.WarmUpAsync(token);
         var consumer = Task.Run(Consume);
         try
         {
@@ -44,7 +45,8 @@ static class LivePipeline
             }
             else if (OperatingSystem.IsWindows())
                 await WasapiInput.RunAsync(kind, selector, seconds, lifetime.Token, gate.Push,
-                    () => { gate.Tick(); Report(); });
+                    () => { gate.Tick(); Report(); }, (active, level) =>
+                        meter?.Invoke(new CaptureState(kind, active, level, gate.Dropped)));
             else throw new PlatformNotSupportedException();
         }
         finally

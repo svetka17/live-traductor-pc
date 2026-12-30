@@ -19,22 +19,30 @@ static class WasapiInput
         return Key(current);
     }
 
-    public static void List()
+    public static List<DeviceChoice> Devices(bool mic)
     {
         using var devices = new MMDeviceEnumerator();
-        foreach (var flow in new[] { DataFlow.Render, DataFlow.Capture })
+        var flow = mic ? DataFlow.Capture : DataFlow.Render;
+        var current = DefaultKey(devices, flow);
+        var choices = new List<DeviceChoice>();
+        foreach (var device in devices.EnumerateAudioEndPoints(flow, DeviceState.Active))
         {
-            var label = flow == DataFlow.Render ? "loopback" : "mic";
-            var current = DefaultKey(devices, flow);
-            Console.WriteLine(label);
-            foreach (var device in devices.EnumerateAudioEndPoints(flow, DeviceState.Active))
+            using (device)
             {
-                using (device)
-                {
-                    var key = Key(device);
-                    Console.WriteLine($"  {key} {(key == current ? "*" : " ")} {device.FriendlyName}");
-                }
+                var key = Key(device);
+                choices.Add(new DeviceChoice(key, device.FriendlyName, key == current));
             }
+        }
+        return choices.OrderByDescending(c => c.Default).ToList();
+    }
+
+    public static void List()
+    {
+        foreach (var mic in new[] { false, true })
+        {
+            Console.WriteLine(mic ? "mic" : "loopback");
+            foreach (var choice in Devices(mic))
+                Console.WriteLine($"  {choice.Key} {(choice.Default ? "*" : " ")} {choice.Name}");
         }
         Console.WriteLine("* Устройство мультимедиа по умолчанию");
     }
@@ -51,7 +59,7 @@ static class WasapiInput
     }
 
     public static async Task RunAsync(string kind, string selector, int seconds, CancellationToken token,
-        Action<byte[], int>? onPcm = null, Action? onTick = null)
+        Action<byte[], int>? onPcm = null, Action? onTick = null, Action<bool, int>? meter = null)
     {
         bool mic = kind == "mic";
         var flow = mic ? DataFlow.Capture : DataFlow.Render;
@@ -85,6 +93,7 @@ static class WasapiInput
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         if (seconds > 0) limit.CancelAfter(TimeSpan.FromSeconds(seconds));
         capture.StartRecording();
+        meter?.Invoke(true, 0);
         Console.Error.WriteLine($"capture=active source={kind} rate=16000 channels=1 pcm=16");
         try
         {
@@ -96,6 +105,7 @@ static class WasapiInput
                 onTick?.Invoke();
                 if (++ticks % 5 != 0) continue;
                 var level = Interlocked.Exchange(ref peak, 0);
+                meter?.Invoke(true, 100 * level / 32768);
                 Console.Error.WriteLine($"source={kind} active=1 peak_pct={100 * level / 32768} samples={Interlocked.Read(ref samples)}");
                 if (device.State != DeviceState.Active || DefaultKey(devices, flow) != originalDefault)
                     throw new InvalidDataException("Устройство отключено или изменился выход/вход по умолчанию. Выберите источник заново.");
@@ -105,6 +115,7 @@ static class WasapiInput
         {
             capture.StopRecording();
             var error = await stopped.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            meter?.Invoke(false, 0);
             Console.Error.WriteLine($"capture=stopped source={kind} samples={Interlocked.Read(ref samples)}");
             if (error != null) throw error;
         }
