@@ -15,7 +15,8 @@ sealed class HyTranslator : ITranslator
     private readonly StatelessExecutor executor;
 
     static readonly object nativeLock = new();
-    static bool configured;
+    static bool configured, vulkanLoader;
+    public bool RequestedVulkan { get; }
     readonly Direction direction;
 
     public HyTranslator(string file, int threads, bool vulkan, Direction languages)
@@ -27,30 +28,39 @@ sealed class HyTranslator : ITranslator
             if (!configured)
             {
                 NativeLibraryConfig.All.WithCuda(false).WithVulkan(vulkan).WithAutoFallback(true).WithLogCallback((_, _) => { });
+                vulkanLoader = vulkan;
                 configured = true;
             }
         }
-        var options = new ModelParams(file)
+        if (vulkan && vulkanLoader)
         {
-            ContextSize = 2048, GpuLayerCount = vulkan ? 32 : 0, Threads = threads, BatchThreads = threads
-        };
+            try
+            {
+                (weights, executor) = Load(true);
+                RequestedVulkan = true;
+                Console.Error.WriteLine("mt_requested=Vulkan0");
+                return;
+            }
+            catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException))
+            {
+                Console.Error.WriteLine("vulkan_unavailable=1 fallback=CPU");
+            }
+        }
+        (weights, executor) = Load(false);
+        Console.Error.WriteLine("mt_requested=CPU");
         // In LLamaSharp 1.1.2 LoadFromFile uses ANSI on Windows. The splits API
         // explicitly passes UTF-8 to llama.cpp, including for a single GGUF.
-        try
+        (LLamaWeights, StatelessExecutor) Load(bool gpu)
         {
-            if (vulkan) options.Devices = ["Vulkan0"];
-            weights = LLamaWeights.LoadFromSplits(options, [file]);
-            Console.Error.WriteLine(vulkan ? "mt_requested=Vulkan0" : "mt_requested=CPU");
+            var options = new ModelParams(file)
+            {
+                ContextSize = 2048, GpuLayerCount = gpu ? 32 : 0, Threads = threads, BatchThreads = threads
+            };
+            if (gpu) options.Devices = ["Vulkan0"];
+            var model = LLamaWeights.LoadFromSplits(options, [file]);
+            try { return (model, new StatelessExecutor(model, options) { ApplyTemplate = false }); }
+            catch { model.Dispose(); throw; }
         }
-        catch (Exception ex) when (vulkan && ex is not OutOfMemoryException)
-        {
-            Console.Error.WriteLine("vulkan_unavailable=1 fallback=CPU");
-            options.Devices = [];
-            options.GpuLayerCount = 0;
-            weights = LLamaWeights.LoadFromSplits(options, [file]);
-        }
-        try { executor = new StatelessExecutor(weights, options) { ApplyTemplate = false }; }
-        catch { weights.Dispose(); throw; }
     }
 
     public async Task<string> TranslateAsync(string text, CancellationToken token)

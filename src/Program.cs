@@ -8,7 +8,7 @@ Console.CancelKeyPress += (_, e) => { e.Cancel = true; cancel.Cancel(); };
 try
 {
     var profile = "--hy";
-    if (args is ["--opus" or "--tiny" or "--hy" or "--vulkan", ..])
+    if (args is ["--opus" or "--tiny" or "--hy" or "--vulkan" or "--auto", ..])
     {
         profile = args[0];
         args = args[1..];
@@ -83,7 +83,7 @@ try
         Console.WriteLine("После профиля можно задать --pair es-ru, en-ru, ru-es, ru-en, es-en или en-es.");
         Console.WriteLine("LiveTraductor [PROFILE] (--live (loopback | mic) (default | ID) [seconds] | --replay FILE) [--transcribe]");
         Console.WriteLine("LiveTraductor --devices | --probe (loopback | mic) (default | ID) [seconds]");
-        Console.WriteLine("LiveTraductor [--hy | --opus | --tiny | --vulkan] [--session | --wav-session | --text \"Buenos días\" | --wav FILE [--transcribe]] [--repeat N]");
+        Console.WriteLine("LiveTraductor [--hy | --opus | --tiny | --vulkan | --auto] [--session | --wav-session | --text \"Buenos días\" | --wav FILE [--transcribe]] [--repeat N]");
         return 0;
     }
     bool wav = args is ["--wav", _] or ["--wav", _, "--transcribe"];

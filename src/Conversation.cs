@@ -110,7 +110,7 @@ sealed class Conversation(ConversationOptions options, Action<Caption> caption, 
             if (dialog) reply ??= await LoadAsync(options.Pair.Reverse(), false);
             if (end.IsCancellationRequested) return;
             lock (sync) ready = true;
-            status("ready");
+            status(reply == null || reply.Backend == primary.Backend ? primary.Backend : $"{primary.Backend} / {reply.Backend}");
             string kind = dialog ? "loopback" : options.Kind;
             var main = LivePipeline.RunAsync(kind, kind == "mic" ? options.Mic : options.Output,
                 0, primary, stop.Token, meter, false, end.Token, end.Cancel, options.ShortPause);

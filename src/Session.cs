@@ -5,7 +5,18 @@ using System.Diagnostics;
 sealed class Session : IDisposable
 {
     readonly IRecognizer? recognizer;
-    readonly ITranslator? translator;
+    ITranslator? translator;
+    readonly bool requestedGpu;
+    readonly int threads = Math.Clamp(Environment.ProcessorCount - 2, 1, 4);
+    static string HyPath => Path.Combine(AppContext.BaseDirectory, "models", ModelFiles.Hy);
+    public string Backend => translator switch
+    {
+        null => "Whisper · CPU · без перевода",
+        OpusTranslator => "OPUS · CPU",
+        HyTranslator { RequestedVulkan: true } => "Hy · Vulkan0 запрошен",
+        _ when requestedGpu => "Hy · CPU (Vulkan недоступен, повторите после перезапуска)",
+        _ => "Hy · CPU"
+    };
     readonly Stopwatch total;
     readonly Direction direction;
     public Action<Caption>? Updated { get; init; }
@@ -16,7 +27,8 @@ sealed class Session : IDisposable
         direction = languages ?? Direction.Default;
         direction.Validate(translate, profile);
         total = clock;
-        int threads = Math.Clamp(Environment.ProcessorCount - 2, 1, 4);
+        requestedGpu = profile == "--vulkan" || profile == "--auto" && OperatingSystem.IsWindows()
+            && File.Exists(Path.Combine(Environment.SystemDirectory, "vulkan-1.dll"));
         var root = Path.Combine(AppContext.BaseDirectory, "models");
         ModelFiles.Check(root, profile, audio, translate, direction.From);
 
@@ -29,7 +41,7 @@ sealed class Session : IDisposable
             if (translate)
                 translator = profile is "--opus" or "--tiny"
                     ? new OpusTranslator(Path.Combine(root, ModelFiles.OpusFolder(direction.From)), threads, direction.From)
-                    : new HyTranslator(Path.Combine(root, ModelFiles.Hy), threads, profile == "--vulkan", direction);
+                    : new HyTranslator(HyPath, threads, requestedGpu, direction);
         }
         catch { recognizer?.Dispose(); throw; }
         Console.Error.WriteLine($"profile={profile} cpu_threads={threads} asr_load_ms={asrLoad} mt_load_ms={load.ElapsedMilliseconds - asrLoad}");
@@ -39,11 +51,35 @@ sealed class Session : IDisposable
     {
         token.ThrowIfCancellationRequested();
         var clock = Stopwatch.StartNew();
-        if (recognizer != null) await recognizer.RecognizeAsync(new float[16000], () => { }, token);
-        var asrMs = clock.ElapsedMilliseconds;
-        token.ThrowIfCancellationRequested();
-        if (translator != null) await translator.TranslateAsync(direction.From switch { "ru" => "Спасибо.", "en" => "Thanks.", _ => "Gracias." }, token);
-        Console.Error.WriteLine($"ready=1 asr_warm_ms={asrMs} mt_warm_ms={clock.ElapsedMilliseconds - asrMs}");
+        // Await both tasks even on failure so neither native context is disposed in use.
+        async Task<long> WarmAsr()
+        {
+            if (recognizer == null) return 0;
+            await recognizer.RecognizeAsync(new float[16000], () => { }, token);
+            return clock.ElapsedMilliseconds;
+        }
+        async Task<long> WarmMt()
+        {
+            token.ThrowIfCancellationRequested();
+            if (translator == null) return 0;
+            var timer = Stopwatch.StartNew();
+            string sample = direction.From switch { "ru" => "Спасибо.", "en" => "Thanks.", _ => "Gracias." };
+            try { await translator.TranslateAsync(sample, token); }
+            catch (Exception ex) when (translator is HyTranslator { RequestedVulkan: true } &&
+                ex is not (OutOfMemoryException or OperationCanceledException) && !token.IsCancellationRequested)
+            {
+                translator.Dispose();
+                translator = null;
+                Console.Error.WriteLine("vulkan_warm_failed=1 fallback=CPU");
+                translator = new HyTranslator(HyPath, threads, false, direction);
+                await translator.TranslateAsync(sample, token);
+            }
+            return timer.ElapsedMilliseconds;
+        }
+        var asr = WarmAsr();
+        if (Environment.ProcessorCount < 4) await asr;
+        var durations = await Task.WhenAll(asr, WarmMt());
+        Console.Error.WriteLine($"ready=1 asr_warm_ms={durations[0]} mt_warm_ms={durations[1]} warm_total_ms={clock.ElapsedMilliseconds}");
     }
 
     public async Task ProcessAsync(string? input, float[]? samples, CancellationToken token,
@@ -67,7 +103,7 @@ sealed class Session : IDisposable
         var time = DateTime.Now;
         if (speechEnd.HasValue) time = time.AddMilliseconds(-Age());
         var stages = StageTimes.Measure(speechEnd, queuedAt, started, asr);
-        var caption = new Caption(source, id ?? i, time, text, null, translator == null, Age(), stages);
+        var caption = new Caption(source, id ?? i, time, text, null, translator == null, Age(), stages, Transcript: translator == null);
         Updated?.Invoke(caption);
         if (Updated == null)
         {
