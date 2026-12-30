@@ -7,13 +7,30 @@ using var cancel = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; cancel.Cancel(); };
 try
 {
-    var threads = Math.Clamp(Environment.ProcessorCount - 2, 1, 4);
-    var root = Path.Combine(AppContext.BaseDirectory, "models");
-    string Model(string name)
+    var profile = "--hy";
+    if (args is ["--opus" or "--tiny" or "--hy" or "--vulkan", ..])
     {
-        var path = Path.Combine(root, name);
-        if (!File.Exists(path)) throw new InvalidDataException($"Добавьте models/{name} рядом с программой.");
-        return path;
+        profile = args[0];
+        args = args[1..];
+    }
+    if (args is ["--session"] or ["--wav-session"] or ["--wav-session", "--transcribe"])
+    {
+        var audio = args[0] == "--wav-session";
+        using var stream = new Session(audio, args.Length == 1, profile, total);
+        await stream.WarmUpAsync(cancel.Token);
+        while (await Console.In.ReadLineAsync(cancel.Token) is { } line)
+        {
+            if (string.IsNullOrWhiteSpace(line)) break;
+            if (audio)
+            {
+                var clip = Wave.Read(line);
+                if (clip.Any(s => Math.Abs(s) > 0.001f))
+                    await stream.ProcessAsync(null, clip, cancel.Token);
+                else Console.Error.WriteLine("silence=1");
+            }
+            else await stream.ProcessAsync(line.Trim(), null, cancel.Token, "text");
+        }
+        return 0;
     }
 
     int repeat = 1;
@@ -26,7 +43,7 @@ try
 
     if (args is ["--help"])
     {
-        Console.WriteLine("LiveTraductor [--text \"Buenos días\" | --wav FILE [--transcribe]] [--repeat N]");
+        Console.WriteLine("LiveTraductor [--hy | --opus | --tiny | --vulkan] [--session | --wav-session | --text \"Buenos días\" | --wav FILE [--transcribe]] [--repeat N]");
         return 0;
     }
     bool wav = args is ["--wav", _] or ["--wav", _, "--transcribe"];
@@ -52,38 +69,9 @@ try
         if (string.IsNullOrEmpty(input)) throw new InvalidDataException("Пустая фраза.");
     }
 
-    var asrFile = wav ? Model("ggml-base.bin") : null;
-    var mtFile = translate ? Model("Hy-MT3-1.8B-Q4_K_M.gguf") : null;
-    var load = Stopwatch.StartNew();
-    using IRecognizer? recognizer = asrFile == null ? null : new WhisperRecognizer(asrFile, threads);
-    long asrLoad = load.ElapsedMilliseconds;
-    using ITranslator? translator = mtFile == null ? null : new HyTranslator(mtFile, threads);
-    Console.Error.WriteLine($"cpu_threads={threads} asr_load_ms={asrLoad} mt_load_ms={load.ElapsedMilliseconds - asrLoad}");
-    using var process = Process.GetCurrentProcess();
+    using var session = new Session(wav, translate, profile, total);
     for (int i = 1; i <= repeat; ++i)
-    {
-        var timer = Stopwatch.StartNew();
-        long first = -1;
-        string text = input ?? await recognizer!.RecognizeAsync(samples!,
-            () => first = timer.ElapsedMilliseconds, cancel.Token);
-        long asr = timer.ElapsedMilliseconds;
-        if (text.Length == 0)
-        {
-            Console.Error.WriteLine($"run={i} no_speech=1 asr_ms={asr}");
-            continue;
-        }
-        Console.WriteLine($"ES  {text}");
-        var mtStart = timer.ElapsedMilliseconds;
-        if (translator != null)
-        {
-            var translated = await translator.TranslateAsync(text, cancel.Token);
-            Console.WriteLine($"RU  {translated}");
-        }
-        var elapsed = timer.ElapsedMilliseconds;
-        process.Refresh();
-        Console.Error.WriteLine($"run={i} first_segment_ms={first} asr_ms={asr} mt_ms={elapsed - mtStart} " +
-            $"elapsed_ms={elapsed} total_ms={total.ElapsedMilliseconds} peak_mib={process.PeakWorkingSet64 / 1048576}");
-    }
+        await session.ProcessAsync(input, samples, cancel.Token, wav ? "file" : "text");
     return 0;
 }
 catch (OperationCanceledException) { return 130; }

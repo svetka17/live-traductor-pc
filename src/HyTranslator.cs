@@ -14,14 +14,26 @@ sealed class HyTranslator : ITranslator
     private readonly LLamaWeights weights;
     private readonly StatelessExecutor executor;
 
-    public HyTranslator(string file, int threads)
+    public HyTranslator(string file, int threads, bool vulkan)
     {
-        NativeLibraryConfig.All.WithCuda(false).WithLogCallback((_, _) => { });
+        NativeLibraryConfig.All.WithCuda(false).WithVulkan(vulkan).WithAutoFallback(true).WithLogCallback((_, _) => { });
         var options = new ModelParams(file)
         {
-            ContextSize = 2048, GpuLayerCount = 0, Threads = threads, BatchThreads = threads
+            ContextSize = 2048, GpuLayerCount = vulkan ? 32 : 0, Threads = threads, BatchThreads = threads
         };
-        weights = LLamaWeights.LoadFromFile(options);
+        try
+        {
+            if (vulkan) options.Devices = ["Vulkan0"];
+            weights = LLamaWeights.LoadFromFile(options);
+            Console.Error.WriteLine(vulkan ? "mt_requested=Vulkan0" : "mt_requested=CPU");
+        }
+        catch (Exception ex) when (vulkan && ex is not OutOfMemoryException)
+        {
+            Console.Error.WriteLine("vulkan_unavailable=1 fallback=CPU");
+            options.Devices = [];
+            options.GpuLayerCount = 0;
+            weights = LLamaWeights.LoadFromFile(options);
+        }
         executor = new StatelessExecutor(weights, options) { ApplyTemplate = false };
     }
 
