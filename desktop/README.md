@@ -1,5 +1,18 @@
 # Проверка графического приложения
 
+## Если скачанный ZIP распакован, а PowerShell требует подпись
+
+При `PSSecurityException` / `UnauthorizedAccess` с сообщением об отсутствии цифровой подписи откройте PowerShell в папке с `LiveTraductor.exe`. Сначала [проверьте источник, SHA-256 скрипта и действующую политику](../README.md#если-powershell-блокирует-скрипт). Только для проверенного файла при `RemoteSigned` снимите метку загрузки и повторите команду из окна «Модели». Пример для EN → RU с Base + OPUS.
+
+```powershell
+Unblock-File -LiteralPath .\scripts\Get-Models.ps1
+.\scripts\Get-Models.ps1 -AppDir . -Profile OpusEn
+```
+
+При `AllSigned` или запрете групповой политики (GPO) снятие метки не поможет. Не меняйте политику выполнения. Перенесите проверенную папку `models` рядом с EXE либо обратитесь к администратору.
+
+## Сборка из исходников
+
 Запуск из исходников на Windows с SDK .NET 10, PowerShell в корне репозитория.
 
 ```powershell
