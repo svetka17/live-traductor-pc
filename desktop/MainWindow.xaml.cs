@@ -29,11 +29,16 @@ public partial class MainWindow : Window
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint key);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd, int id);
 
-    sealed record Preferences(int From, int To, int Profile, bool Original, double Size, double Shade, int Color);
+    sealed record Preferences(int From, int To, int Profile, bool Original, double Size, double Shade, int Color,
+        bool Pinned = false, int Acceleration = 0, bool ShortPause = false);
     sealed record HistoryLine(int Run, Caption Line)
     {
         public string Original => Line.Original;
         public string Result => Line.Translation ?? (Line.Final ? "" : "Перевожу…");
+        public string Timing => Line.Times is not { } t ? "" :
+            (t.Wait < 0 ? "" : $"Пауза {t.Wait} · ") + (t.Queue < 0 ? "" : $"Очередь {t.Queue} · ") +
+            $"Речь {t.Asr}" + (t.Mt is long mt ? $" · Перевод {mt}" : "") +
+            (Line.LatencyMs < 0 ? "" : $" · Всего {Line.LatencyMs}") + " мс";
         public string Accent => Line.Source == "mic" ? "#A33754" : "#126E68";
         public string Header => $"{Line.Time:HH:mm:ss}   ·   {Label}   ·   #{Run}.{Line.Id}" +
             (Line.Final && Line.LatencyMs >= 0 ? $"   ·   {Line.LatencyMs / 1000.0:F1} с" : "");
@@ -65,6 +70,9 @@ public partial class MainWindow : Window
         Size.Value = settings.Size;
         Shade.Value = settings.Shade;
         ColorChoice.SelectedIndex = Math.Clamp(settings.Color, 0, 2);
+        Pin.IsChecked = settings.Pinned;
+        Compute.SelectedIndex = Math.Clamp(settings.Acceleration, 0, 2);
+        ShortPause.IsChecked = settings.ShortPause;
         initialized = true;
         ModeChanged(this, null!);
         Status.Text = "Выберите источник и нажмите «Старт».";
@@ -77,7 +85,7 @@ public partial class MainWindow : Window
             var handle = new WindowInteropHelper(this).Handle;
             HwndSource.FromHwnd(handle)?.AddHook(HotkeyMessage);
             hotkey = RegisterHotKey(handle, HotkeyId, 0x4003, 0x4C);
-            if (!hotkey) Pass.Content = "Пропускать щелчки · клавиша занята";
+            if (!hotkey) Pass.Content = "Клики сквозь субтитры · клавиша занята";
             await LoadDevices();
         }
     }
@@ -112,6 +120,7 @@ public partial class MainWindow : Window
         Mic.Visibility = Privacy.Visibility = mode is 1 or 2 ? Visibility.Visible : Visibility.Collapsed;
         PushToTalk.Visibility = mode == 2 ? Visibility.Visible : Visibility.Collapsed;
         Refresh.Visibility = mode == 3 ? Visibility.Collapsed : Visibility.Visible;
+        ShortPause.Visibility = mode == 3 ? Visibility.Collapsed : Visibility.Visible;
         if (mode == 2) AsrOnly.IsChecked = false;
         AsrOnly.IsEnabled = mode != 2;
         Start.Content = mode == 3 ? "Открыть WAV" : "▶  Старт";
@@ -121,11 +130,41 @@ public partial class MainWindow : Window
     void LanguageChanged(object sender, RoutedEventArgs e)
     {
         if (!initialized) return;
-        To.IsEnabled = AsrOnly.IsChecked != true;
-        bool opus = Mode.SelectedIndex != 2 &&
-            (AsrOnly.IsChecked == true || (From.SelectedIndex == 0 && To.SelectedIndex == 1));
+        bool only = AsrOnly.IsChecked == true;
+        if (only && AsrProfile.Visibility != Visibility.Visible)
+            AsrProfile.SelectedIndex = Profile.SelectedIndex == 2 ? 1 : 0;
+        To.IsEnabled = Swap.IsEnabled = ShowOriginal.IsEnabled = !only;
+        AsrProfile.Visibility = only ? Visibility.Visible : Visibility.Collapsed;
+        Profile.Visibility = only ? Visibility.Collapsed : Visibility.Visible;
+        if (run == null && last?.Transcript != only) { last = null; UpdateOverlay(); }
+        bool opus = Mode.SelectedIndex != 2 && From.SelectedIndex is 0 or 2 && To.SelectedIndex == 1;
         if (!opus) Profile.SelectedIndex = 0;
         ((ComboBoxItem)Profile.Items[1]).IsEnabled = ((ComboBoxItem)Profile.Items[2]).IsEnabled = opus;
+        ProfileChanged(this, e);
+    }
+
+    void ProfileChanged(object sender, RoutedEventArgs e)
+    {
+        if (!initialized) return;
+        Compute.Visibility = Profile.SelectedIndex == 0 && AsrOnly.IsChecked != true
+            ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    void PinChanged(object sender, RoutedEventArgs e) => Topmost = Pin.IsChecked == true;
+
+    string SelectedProfile()
+    {
+        if (AsrOnly.IsChecked == true) return AsrProfile.SelectedIndex == 1 ? "--tiny" : "--hy";
+        return Profile.SelectedIndex == 0
+            ? Compute.SelectedIndex switch { 1 => "--auto", 2 => "--vulkan", _ => "--hy" }
+            : Profiles[Profile.SelectedIndex];
+    }
+
+    string DownloadProfile()
+    {
+        if (AsrOnly.IsChecked == true) return AsrProfile.SelectedIndex == 1 ? "TinyAsr" : "BaseAsr";
+        if (Profile.SelectedIndex == 0) return "Hy";
+        return (Profile.SelectedIndex == 1 ? "Opus" : "Tiny") + (From.SelectedIndex == 2 ? "En" : "");
     }
 
     void SwapClick(object sender, RoutedEventArgs e) =>
@@ -133,7 +172,7 @@ public partial class MainWindow : Window
 
     void ModelsClick(object sender, RoutedEventArgs e)
     {
-        var profile = new[] { "Hy", "Opus", "Tiny" }[Profile.SelectedIndex];
+        var profile = DownloadProfile();
         var folder = Path.Combine(AppContext.BaseDirectory, "models");
         var state = string.Join("\n", ModelFiles.Names.Select(f =>
             (ModelFiles.Problem(folder, f) == null ? "✓  " : "—  ") + f));
@@ -142,8 +181,12 @@ public partial class MainWindow : Window
             "Локальные модели", MessageBoxButton.YesNo) == MessageBoxResult.Yes) Copy(command);
     }
 
-    void ShowLine(Caption line)
+    void ShowLine(Caption line, int? sessionId = null)
     {
+        Dispatcher.VerifyAccess();
+        if (sessionId.HasValue && sessionId != generation) return;
+        if (line.Times?.SpeechEnd is long end)
+            line = line with { LatencyMs = (long)System.Diagnostics.Stopwatch.GetElapsedTime(end).TotalMilliseconds };
         var key = (generation, line.Id);
         if (cleared.Contains(key))
         {
@@ -160,8 +203,13 @@ public partial class MainWindow : Window
         else history.Add(row);
         if (!line.Final) pending[key] = row;
         Empty.Visibility = Visibility.Collapsed;
-        last = line;
-        UpdateOverlay();
+        // History may show drafts. Captions advance only to a complete, newer result.
+        if (line.Final && (line.Transcript || !string.IsNullOrWhiteSpace(line.Translation)) &&
+            (last == null || line.Id > last.Id))
+        {
+            last = line;
+            UpdateOverlay();
+        }
         if (following) Dispatcher.InvokeAsync(() => { if (following) Log.ScrollToEnd(); });
     }
 
@@ -201,6 +249,11 @@ public partial class MainWindow : Window
 
     IntPtr HotkeyMessage(IntPtr hwnd, int msg, IntPtr w, IntPtr l, ref bool handled)
     {
+        if (msg == 0x21 && Pin.IsMouseOver)
+        {
+            handled = true;
+            return new IntPtr(3); // MA_NOACTIVATE for the pin only.
+        }
         if (msg == 0x0312 && w.ToInt32() == HotkeyId)
         {
             Pass.IsChecked = false;
@@ -227,6 +280,9 @@ public partial class MainWindow : Window
             if (sender == ShowHistory) ShowOverlay.IsChecked = true;
             else ShowHistory.IsChecked = true;
         }
+        PassNote.Visibility = Pass.IsChecked == true && ShowOverlay.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PassNote.Text = "Клики проходят сквозь субтитры. Перемещение и изменение ширины отключены. " +
+            (hotkey ? "Нажмите Ctrl+Alt+L или снимите галочку в «Вид»." : "Снимите галочку в «Вид».");
         HistoryArea.Visibility = ShowHistory.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         if (ShowOverlay.IsChecked == true)
         {
@@ -243,7 +299,7 @@ public partial class MainWindow : Window
     void UpdateOverlay()
     {
         if (!overlay.IsVisible) return;
-        overlay.StyleCaption(Size.Value, Shade.Value, ColorChoice.SelectedIndex, Pass.IsChecked == true, ShowOriginal.IsChecked == true);
+        overlay.StyleCaption(Size.Value, Shade.Value, ColorChoice.SelectedIndex, Pass.IsChecked == true, ShowOriginal.IsChecked == true, hotkey);
         overlay.Render(last, Status.Text, microphone);
     }
 
@@ -263,15 +319,22 @@ public partial class MainWindow : Window
         try
         {
             var prefs = new Preferences(From.SelectedIndex, To.SelectedIndex, Profile.SelectedIndex,
-                ShowOriginal.IsChecked == true, Size.Value, Shade.Value, ColorChoice.SelectedIndex);
+                ShowOriginal.IsChecked == true, Size.Value, Shade.Value, ColorChoice.SelectedIndex,
+                Pin.IsChecked == true, Compute.SelectedIndex, ShortPause.IsChecked == true);
             File.WriteAllText(SettingsPath, JsonSerializer.Serialize(prefs));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    internal async Task SmokeTestAsync(string? fixture)
+    internal async Task SmokeTestAsync(string? fixture, string? mode)
     {
         ShowOverlay.IsChecked = true;
+        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        overlay.CheckHandles(value => Pass.IsChecked = value);
+        Pin.IsChecked = true;
+        if (!Topmost || !overlay.Topmost) throw new InvalidOperationException();
+        Pin.IsChecked = false;
+        if (Topmost || !overlay.Topmost) throw new InvalidOperationException();
         var test = new Caption("loopback", 1, DateTime.Now, "Gracias", null, false, 0);
         ShowOriginal.IsChecked = false;
         ShowLine(test);
@@ -282,16 +345,49 @@ public partial class MainWindow : Window
             throw new InvalidOperationException();
         ShowOriginal.IsChecked = true;
         ShowLine(test);
+        if (overlay.DisplayText.Contains(test.Original)) throw new InvalidOperationException();
         ShowLine(test with { Translation = "Спасибо", Final = true });
+        if (overlay.Pair != ("Gracias", "Спасибо")) throw new InvalidOperationException();
         UpdateLayout();
         if (!overlay.IsVisible || history.Count != 1 || history[0].Result != "Спасибо") throw new InvalidOperationException();
+        var second = test with { Id = 2, Original = "Hello" };
+        ShowLine(second);
+        if (overlay.Pair != ("Gracias", "Спасибо") || history[1].Original != "Hello") throw new InvalidOperationException();
+        ShowOriginal.IsChecked = false;
+        if (overlay.Pair != ("", "Спасибо")) throw new InvalidOperationException();
+        ShowLine(second with { Translation = "Привет", Final = true });
+        if (overlay.Pair != ("", "Привет")) throw new InvalidOperationException();
+        ShowLine(test with { Id = 3, Original = "Hidden" });
+        if (overlay.Pair != ("", "Привет")) throw new InvalidOperationException();
+        ShowOriginal.IsChecked = true;
+        if (overlay.Pair != ("Hello", "Привет")) throw new InvalidOperationException();
+        ShowLine(test with { Id = 4, Original = "Yes", Translation = "Да", Final = true });
+        ShowLine(test with { Id = 3, Original = "Hidden", Translation = "Скрыто", Final = true });
+        ShowLine(test with { Id = 5, Translation = "Старый сеанс", Final = true }, generation - 1);
+        if (overlay.Pair != ("Yes", "Да") || history.Count != 4) throw new InvalidOperationException();
         ClearClick(this, new RoutedEventArgs());
         Mode.SelectedIndex = 2;
         if (history.Count != 0 || Mic.Visibility != Visibility.Visible || run != null) throw new InvalidOperationException();
         if (fixture == null) return;
         Mode.SelectedIndex = 3;
-        await LaunchAsync(new ConversationOptions("replay", fixture, "", "--tiny", Direction.Default, false, false));
-        if (history.Count != 1 || history[0].Line.Translation?.Contains("спасибо", StringComparison.OrdinalIgnoreCase) != true
-            || !history[0].Line.Final || run != null) throw new InvalidOperationException();
+        From.SelectedIndex = mode == null ? 0 : 2;
+        To.SelectedIndex = 1;
+        Profile.SelectedIndex = 2;
+        AsrOnly.IsChecked = mode == "asr";
+        bool only = AsrOnly.IsChecked == true;
+        if (To.IsEnabled == only || Swap.IsEnabled == only || ShowOriginal.IsEnabled == only ||
+            DownloadProfile() != (only ? "TinyAsr" : mode == null ? "Tiny" : "TinyEn"))
+            throw new InvalidOperationException();
+        await LaunchAsync(new ConversationOptions("replay", fixture, "", SelectedProfile(),
+            new Direction(Codes[From.SelectedIndex], "ru"), only, false));
+        if (history.Count != 1 || !history[0].Line.Final || run != null) throw new InvalidOperationException();
+        var final = history[0].Line;
+        if (only)
+        {
+            if (final.Translation != null || final.Times?.Mt != null || !final.Transcript ||
+                overlay.Pair != ("", final.Original)) throw new InvalidOperationException();
+        }
+        else if (final.Translation?.Contains("спасибо", StringComparison.OrdinalIgnoreCase) != true ||
+            overlay.Pair != (final.Original, final.Translation)) throw new InvalidOperationException();
     }
 }

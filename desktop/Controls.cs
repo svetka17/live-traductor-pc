@@ -15,7 +15,7 @@ public partial class MainWindow
     {
         string kind = new[] { "loopback", "mic", "dialog", "replay" }[Mode.SelectedIndex];
         var pair = new Direction(Codes[From.SelectedIndex], Codes[To.SelectedIndex]);
-        string profile = Profiles[Profile.SelectedIndex];
+        string profile = SelectedProfile();
         bool transcribe = AsrOnly.IsChecked == true;
         pair.Validate(!transcribe, profile);
         string output = (Output.SelectedItem as DeviceChoice)?.Key ?? "";
@@ -34,7 +34,7 @@ public partial class MainWindow
             MessageBox.Show(this, "После прогрева микрофон будет включён постоянно до паузы или остановки. Микрофон звонка управляется отдельно. Продолжить?",
                 "Включение микрофона", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
             return null;
-        return new ConversationOptions(kind, output, mic, profile, pair, transcribe, hold);
+        return new ConversationOptions(kind, output, mic, profile, pair, transcribe, hold, ShortPause.IsChecked == true);
     }
 
     void ShowState(string message)
@@ -65,19 +65,19 @@ public partial class MainWindow
         UpdateOverlay();
     }
 
-    void Ready()
+    void Ready(string backend)
     {
         if (stopping || pausing) return;
         Pause.IsEnabled = Mode.SelectedIndex != 3;
         bool ptt = Mode.SelectedIndex == 2 && PushToTalk.IsChecked == true;
         Talk.Visibility = ptt ? Visibility.Visible : Visibility.Collapsed;
-        ShowState(Mode.SelectedIndex switch
+        ShowState(backend + " · " + (Mode.SelectedIndex switch
         {
             2 => "Диалог · мой ответ переводится в обратную сторону.",
             3 => "Распознаю WAV…",
             1 => "Выбран микрофон. Проверьте индикатор.",
             _ => "Весь звук выбранного выхода. Ожидаю речь."
-        });
+        }));
     }
 
     async void StartClick(object sender, RoutedEventArgs e)
@@ -98,8 +98,8 @@ public partial class MainWindow
             if (id == generation && run != null) action();
         });
         run = new Conversation(options,
-            line => Ui(() => { if (!stopping) ShowLine(line); }),
-            state => Ui(() => Meter(state)), _ => Ui(Ready));
+            line => Ui(() => { if (!stopping) ShowLine(line, id); }),
+            state => Ui(() => Meter(state)), backend => Ui(() => Ready(backend)));
         Inputs.IsEnabled = false;
         Start.IsEnabled = false;
         Options.IsExpanded = false;

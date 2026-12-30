@@ -31,7 +31,7 @@ jobs:
           [IO.Compression.ZipFile]::ExtractToDirectory($zip.FullName, 'artifacts/Панель WPF')
           $process = Start-Process -FilePath 'artifacts/Панель WPF/LiveTraductor.exe' -ArgumentList '--ui-smoke' -PassThru
           if (!$process.WaitForExit(60000)) { throw 'GUI did not close' }
-          if ($process.ExitCode) { throw 'GUI smoke test failed' }
+          if ($process.ExitCode) { throw "GUI smoke test failed ($($process.ExitCode))" }
       - name: Check speech boundaries and bounded queue
         run: dotnet run --project qa/Audio -c Release
       - name: Check dialog lifecycle with controlled inputs
@@ -50,6 +50,8 @@ jobs:
           try {
             ./scripts/Get-Models.ps1 -AppDir . -Profile Hy
             ./scripts/Get-Models.ps1 -AppDir . -Profile Tiny
+            ./scripts/Get-Models.ps1 -AppDir . -Profile OpusEn
+            ./scripts/Get-Models.ps1 -AppDir . -Profile TinyEn
           } finally { Pop-Location }
           Copy-Item -LiteralPath 'artifacts/Панель WPF/models' -Destination 'artifacts/Проверка пути/models' -Recurse
           python -m pip install espeakng-loader==0.2.4 imageio-ffmpeg==0.6.0
@@ -57,6 +59,8 @@ jobs:
           python qa/synthesize.py artifacts/prueba.wav
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python qa/synthesize.py artifacts/greeting.wav --greeting
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python qa/synthesize.py artifacts/english.wav --english
       - name: Test redirected text, transcription and repeated WAV translation
         shell: pwsh
         run: |
@@ -75,6 +79,30 @@ jobs:
           $process = Start-Process -FilePath 'artifacts/Панель WPF/LiveTraductor.exe' -ArgumentList '--ui-smoke artifacts/greeting.wav' -PassThru
           if (!$process.WaitForExit(300000)) { throw 'GUI WAV test timed out' }
           if ($process.ExitCode) { throw 'GUI WAV check failed' }
+
+      - name: English WPF captions and transcription without translation weights
+        if: "!cancelled() && steps.prepare.outcome == 'success'"
+        shell: pwsh
+        run: |
+          $app = 'artifacts/Панель WPF'
+          foreach ($mode in 'en','asr') {
+            if ($mode -eq 'asr') {
+              Move-Item -LiteralPath "$app/models" -Destination 'artifacts/held'
+              New-Item -ItemType Directory -Path "$app/models" | Out-Null
+              Copy-Item -LiteralPath 'artifacts/held/ggml-tiny.bin' -Destination "$app/models/"
+            }
+            $p = Start-Process -FilePath "$app/LiveTraductor.exe" -ArgumentList "--ui-smoke artifacts/english.wav $mode" -PassThru
+            if (!$p.WaitForExit(180000) -or $p.ExitCode) { throw "English WPF test failed ($mode)" }
+            Write-Host "PASS GUI $mode"
+          }
+
+      - name: Compare English models and test Vulkan request on CPU runner
+        if: "!cancelled() && steps.prepare.outcome == 'success'"
+        shell: pwsh
+        run: |
+          python qa/english.py 'artifacts/Проверка пути/LiveTraductor.exe' artifacts/english.wav
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          'Thank you.' | & './artifacts/Проверка пути/LiveTraductor.exe' --vulkan --pair en-ru --session
 
       - name: Verify cancellation, resource cleanup and managed network isolation
         if: "!cancelled() && steps.prepare.outcome == 'success'"
