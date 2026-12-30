@@ -75,6 +75,7 @@ static class WasapiInput
         long samples = 0;
         capture.DataAvailable += (_, e) =>
         {
+            if (token.IsCancellationRequested) return;
             var pcm = MemoryMarshal.Cast<byte, short>(e.Buffer.AsSpan(0, e.BytesRecorded));
             int level = 0;
             foreach (short value in pcm) level = Math.Max(level, Math.Abs((int)value));
@@ -83,7 +84,7 @@ static class WasapiInput
             do { old = Volatile.Read(ref peak); }
             while (level > old && Interlocked.CompareExchange(ref peak, level, old) != old);
             // NAudio reuses this buffer. Only synchronous reads are allowed.
-            onPcm?.Invoke(e.Buffer, e.BytesRecorded);
+            if (!token.IsCancellationRequested) onPcm?.Invoke(e.Buffer, e.BytesRecorded);
         };
 
         if (mic) Console.WriteLine("Внимание! Микрофон Teams управляется отдельно. Для приватной диктовки выключите его в звонке.");
@@ -93,10 +94,10 @@ static class WasapiInput
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         if (seconds > 0) limit.CancelAfter(TimeSpan.FromSeconds(seconds));
         capture.StartRecording();
-        meter?.Invoke(true, 0);
-        Console.Error.WriteLine($"capture=active source={kind} rate=16000 channels=1 pcm=16");
         try
         {
+            meter?.Invoke(true, 0);
+            Console.Error.WriteLine($"capture=active source={kind} rate=16000 channels=1 pcm=16");
             int ticks = 0;
             while (!limit.IsCancellationRequested)
             {
@@ -113,11 +114,17 @@ static class WasapiInput
         }
         finally
         {
-            capture.StopRecording();
-            var error = await stopped.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            meter?.Invoke(false, 0);
-            Console.Error.WriteLine($"capture=stopped source={kind} samples={Interlocked.Read(ref samples)}");
-            if (error != null) throw error;
+            try
+            {
+                capture.StopRecording();
+                var error = await stopped.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                if (error != null) throw error;
+            }
+            finally
+            {
+                meter?.Invoke(false, 0);
+                Console.Error.WriteLine($"capture=stopped source={kind} samples={Interlocked.Read(ref samples)}");
+            }
         }
     }
 }

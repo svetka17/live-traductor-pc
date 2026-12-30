@@ -18,23 +18,18 @@ sealed class Session : IDisposable
         total = clock;
         int threads = Math.Clamp(Environment.ProcessorCount - 2, 1, 4);
         var root = Path.Combine(AppContext.BaseDirectory, "models");
-        string Model(string name)
-        {
-            var path = Path.Combine(root, name);
-            if (!File.Exists(path)) throw new InvalidDataException($"Добавьте models/{name} рядом с программой.");
-            return path;
-        }
+        ModelFiles.Check(root, profile, audio, translate);
 
         var load = Stopwatch.StartNew();
-        var asr = profile == "--tiny" ? "ggml-tiny.bin" : "ggml-base.bin";
-        if (audio) recognizer = new WhisperRecognizer(Model(asr), threads, direction.From);
+        var asr = profile == "--tiny" ? ModelFiles.Tiny : ModelFiles.Base;
+        if (audio) recognizer = new WhisperRecognizer(Path.Combine(root, asr), threads, direction.From);
         long asrLoad = load.ElapsedMilliseconds;
         try
         {
             if (translate)
                 translator = profile is "--opus" or "--tiny"
                     ? new OpusTranslator(Path.Combine(root, "opus"), threads)
-                    : new HyTranslator(Model("Hy-MT3-1.8B-Q4_K_M.gguf"), threads, profile == "--vulkan", direction);
+                    : new HyTranslator(Path.Combine(root, ModelFiles.Hy), threads, profile == "--vulkan", direction);
         }
         catch { recognizer?.Dispose(); throw; }
         Console.Error.WriteLine($"profile={profile} cpu_threads={threads} asr_load_ms={asrLoad} mt_load_ms={load.ElapsedMilliseconds - asrLoad}");
@@ -42,9 +37,11 @@ sealed class Session : IDisposable
 
     public async Task WarmUpAsync(CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         var clock = Stopwatch.StartNew();
         if (recognizer != null) await recognizer.RecognizeAsync(new float[16000], () => { }, token);
         var asrMs = clock.ElapsedMilliseconds;
+        token.ThrowIfCancellationRequested();
         if (translator != null) await translator.TranslateAsync(direction.From switch { "ru" => "Спасибо.", "en" => "Thanks.", _ => "Gracias." }, token);
         Console.Error.WriteLine($"ready=1 asr_warm_ms={asrMs} mt_warm_ms={clock.ElapsedMilliseconds - asrMs}");
     }
@@ -93,7 +90,7 @@ sealed class Session : IDisposable
 
     public void Dispose()
     {
-        translator?.Dispose();
-        recognizer?.Dispose();
+        try { translator?.Dispose(); }
+        finally { recognizer?.Dispose(); }
     }
 }

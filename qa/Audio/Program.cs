@@ -45,3 +45,15 @@ Check(gate.Reader.TryRead(out var a) && gate.Reader.TryRead(out var b)
     && a.Id == 7 && b.Id == 8 && a.Audio.Length == 192000
     && a.Audio.Concat(b.Audio).Count(s => s == speech / 32768f) == 607 * 320
     && gate.Reader.Completion.IsCompleted, "long speech split and final flush without duplicates");
+
+var replay = new SpeechGate(replay: true);
+for (int i = 0; i < 53; i++)
+{
+    replay.Push(Frames(6, speech), time);
+    replay.Push(Frames(22, 0), time);
+}
+replay.Push(Frames(16, speech), time);
+replay.Complete();
+Check(replay.Dropped == 0 && replay.Reader.Count == 54 &&
+    Enumerable.Range(1, 54).All(id => replay.Reader.TryRead(out var clip) && clip.Id == id),
+    "30 s replay retains all 54 utterances before inference starts");

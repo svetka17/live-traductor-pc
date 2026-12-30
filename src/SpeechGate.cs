@@ -5,13 +5,16 @@ using System.Threading.Channels;
 readonly record struct Utterance(long Id, float[] Audio, long SpeechEnd);
 
 // PCM16 at 16 kHz. Keep callbacks independent of both inference and console I/O.
-sealed class SpeechGate
+sealed class SpeechGate(bool replay = false)
 {
     const int FrameSize = 320; // 20 ms
     const int MinSpeechFrames = 6, QuietFrames = 22, PreRollFrames = 10;
+    // WAV is bounded to 30 s by Wave.Read and can arrive faster than inference.
+    // Every clip except the final flush consumes at least 6 + 22 frames.
+    const int MaxReplayClips = 30 * 50 / (MinSpeechFrames + QuietFrames) + 1;
     readonly object sync = new();
     readonly Channel<Utterance> queue = Channel.CreateBounded<Utterance>(
-        new BoundedChannelOptions(2) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
+        new BoundedChannelOptions(replay ? MaxReplayClips : 2) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
     readonly float[] frame = new float[FrameSize];
     readonly Queue<float> lead = new(PreRollFrames * FrameSize);
     readonly List<float> active = new(16000 * 12);

@@ -4,9 +4,11 @@ static class LivePipeline
 {
     public static async Task RunAsync(string kind, string selector, int seconds, Session session,
         CancellationToken token, Action<CaptureState>? meter = null, bool warm = true,
-        CancellationToken endCapture = default)
+        CancellationToken endCapture = default, Action? fault = null)
     {
-        var gate = new SpeechGate();
+        token.ThrowIfCancellationRequested();
+        var gate = new SpeechGate(kind == "replay");
+        using var work = CancellationTokenSource.CreateLinkedTokenSource(token);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, endCapture);
         long reported = 0;
         void Report()
@@ -21,13 +23,18 @@ static class LivePipeline
         {
             try
             {
-                await foreach (var clip in gate.Reader.ReadAllAsync(token))
+                await foreach (var clip in gate.Reader.ReadAllAsync(work.Token))
                 {
-                    token.ThrowIfCancellationRequested();
+                    work.Token.ThrowIfCancellationRequested();
                     Console.Error.WriteLine($"source={kind} pending={gate.Reader.Count} id={clip.Id}");
-                    await session.ProcessAsync(null, clip.Audio, token, kind,
+                    await session.ProcessAsync(null, clip.Audio, work.Token, kind,
                         kind == "replay" ? null : clip.SpeechEnd, clip.Id);
                 }
+            }
+            catch (Exception) when (!work.IsCancellationRequested)
+            {
+                fault?.Invoke();
+                throw;
             }
             finally { lifetime.Cancel(); }
         }
@@ -49,11 +56,20 @@ static class LivePipeline
                         meter?.Invoke(new CaptureState(kind, active, level, gate.Dropped)));
             else throw new PlatformNotSupportedException();
         }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch
+        {
+            // Device failure must close both inputs immediately, even during inference.
+            fault?.Invoke();
+            work.Cancel();
+            throw;
+        }
         finally
         {
             gate.Complete();
             Report();
-            await consumer;
+            try { await consumer; }
+            catch (OperationCanceledException) when (work.IsCancellationRequested && !token.IsCancellationRequested) { }
         }
     }
 }

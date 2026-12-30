@@ -16,6 +16,7 @@ sealed class Conversation(ConversationOptions options, Action<Caption> caption, 
     CancellationTokenSource? cycle;
     Session? primary, reply;
     long next;
+    bool ready;
 
     public void Pause()
     {
@@ -36,7 +37,7 @@ sealed class Conversation(ConversationOptions options, Action<Caption> caption, 
     {
         lock (sync)
         {
-            if (cycle == null || cycle.IsCancellationRequested || held != null) return false;
+            if (options.Kind != "dialog" || !options.Hold || !ready || cycle == null || cycle.IsCancellationRequested || held != null) return false;
             held = new CancellationTokenSource();
             if (presses.Writer.TryWrite(held)) return true;
             held.Dispose();
@@ -52,6 +53,7 @@ sealed class Conversation(ConversationOptions options, Action<Caption> caption, 
 
     async Task<Session> LoadAsync(Direction pair, bool transcribe)
     {
+        stop.Token.ThrowIfCancellationRequested();
         long id = 0;
         var engine = new Session(true, !transcribe, options.Profile, Stopwatch.StartNew(), pair)
         {
@@ -71,7 +73,7 @@ sealed class Conversation(ConversationOptions options, Action<Caption> caption, 
         catch { engine.Dispose(); throw; }
     }
 
-    async Task AnswerAsync(CancellationToken end)
+    async Task AnswerAsync(CancellationToken end, Action fault)
     {
         while (!end.IsCancellationRequested)
         {
@@ -82,7 +84,7 @@ sealed class Conversation(ConversationOptions options, Action<Caption> caption, 
             {
                 using var input = CancellationTokenSource.CreateLinkedTokenSource(press.Token, end);
                 if (!input.IsCancellationRequested)
-                    await LivePipeline.RunAsync("mic", options.Mic, 0, reply!, stop.Token, meter, false, input.Token);
+                    await LivePipeline.RunAsync("mic", options.Mic, 0, reply!, stop.Token, meter, false, input.Token, fault);
             }
             catch (OperationCanceledException) when (press.IsCancellationRequested || end.IsCancellationRequested) { }
             finally
@@ -96,20 +98,26 @@ sealed class Conversation(ConversationOptions options, Action<Caption> caption, 
     {
         var dialog = options.Kind == "dialog";
         using var end = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-        lock (sync) cycle = end;
+        lock (sync)
+        {
+            if (cycle != null) throw new InvalidOperationException("Сеанс уже запущен.");
+            stop.Token.ThrowIfCancellationRequested();
+            cycle = end;
+        }
         try
         {
             primary ??= await LoadAsync(options.Pair, options.Transcribe);
             if (dialog) reply ??= await LoadAsync(options.Pair.Reverse(), false);
             if (end.IsCancellationRequested) return;
+            lock (sync) ready = true;
             status("ready");
             string kind = dialog ? "loopback" : options.Kind;
             var main = LivePipeline.RunAsync(kind, kind == "mic" ? options.Mic : options.Output,
-                0, primary, stop.Token, meter, false, end.Token);
+                0, primary, stop.Token, meter, false, end.Token, end.Cancel);
             if (dialog)
             {
-                var response = options.Hold ? AnswerAsync(end.Token)
-                    : LivePipeline.RunAsync("mic", options.Mic, 0, reply!, stop.Token, meter, false, end.Token);
+                var response = options.Hold ? AnswerAsync(end.Token, end.Cancel)
+                    : LivePipeline.RunAsync("mic", options.Mic, 0, reply!, stop.Token, meter, false, end.Token, end.Cancel);
                 await Task.WhenAny(main, response);
                 end.Cancel();
                 await Task.WhenAll(main, response);
@@ -120,6 +128,7 @@ sealed class Conversation(ConversationOptions options, Action<Caption> caption, 
         {
             lock (sync)
             {
+                ready = false;
                 cycle = null;
                 while (presses.Reader.TryRead(out var pending)) pending.Dispose();
                 held = null;
@@ -129,8 +138,11 @@ sealed class Conversation(ConversationOptions options, Action<Caption> caption, 
 
     public void Dispose()
     {
-        primary?.Dispose();
-        reply?.Dispose();
-        stop.Dispose();
+        try { primary?.Dispose(); }
+        finally
+        {
+            try { reply?.Dispose(); }
+            finally { stop.Dispose(); }
+        }
     }
 }

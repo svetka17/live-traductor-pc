@@ -41,6 +41,16 @@ with tempfile.TemporaryDirectory() as folder:
         assert not run("--text", "Buenos días", expected=2)
         write_wave(file, 16000, b"\x00\x40" * 16000)
         assert not run("--wav", file, expected=2)
+        # Simulate a broken manual installation. Never touch existing models.
+        models = exe.parent / "models"
+        models.mkdir()
+        broken = models / "ggml-base.bin"
+        try:
+            broken.write_bytes(b"partial")
+            assert not run("--wav", file, "--transcribe", expected=2)
+        finally:
+            broken.unlink(missing_ok=True)
+            models.rmdir()
 
 if len(sys.argv) > 2:
     fixture = Path(sys.argv[2]).resolve(strict=True)

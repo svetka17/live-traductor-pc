@@ -24,19 +24,22 @@ sealed class WhisperRecognizer : IRecognizer
     public async Task<string> RecognizeAsync(float[] samples, Action firstSegment, CancellationToken token)
     {
         var result = new StringBuilder();
-        await foreach (var segment in processor.ProcessAsync(samples, token))
+        // ProcessAsync's iterator can finish cancellation before its native worker.
+        // Await the worker itself before allowing the session to free the context.
+        await processor.ProcessWithUtf8HandlerAsync(samples, segment =>
         {
-            if (string.IsNullOrWhiteSpace(segment.Text)) continue;
+            var text = Encoding.UTF8.GetString(segment.TextUtf8).Trim();
+            if (text.Length == 0) return;
             if (result.Length == 0) firstSegment();
             else result.Append(' ');
-            result.Append(segment.Text.Trim());
-        }
+            result.Append(text);
+        }, token);
         return result.ToString();
     }
 
     public void Dispose()
     {
-        processor.Dispose();
-        factory.Dispose();
+        try { processor.Dispose(); }
+        finally { factory.Dispose(); }
     }
 }
