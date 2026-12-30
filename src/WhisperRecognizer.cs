@@ -1,5 +1,6 @@
 using System.Text;
 using Whisper.net;
+using Whisper.net.LibraryLoader;
 
 interface IRecognizer : IDisposable
 {
@@ -11,11 +12,12 @@ sealed class WhisperRecognizer : IRecognizer
     private readonly WhisperFactory factory;
     private readonly WhisperProcessor processor;
 
-    public WhisperRecognizer(string file, int threads, string language)
+    public WhisperRecognizer(string file, int threads, string language, bool gpu = false)
     {
         // Open via .NET so the native file API never has to encode a Windows path.
+        if (!gpu) RuntimeOptions.ForcedRuntimeLibrary = RuntimeLibrary.Cpu;
         var stream = File.OpenRead(file);
-        try { factory = WhisperFactory.FromStream(stream, new WhisperFactoryOptions { UseGpu = false }, leaveOpen: false); }
+        try { factory = WhisperFactory.FromStream(stream, new WhisperFactoryOptions { UseGpu = gpu }, leaveOpen: false); }
         catch { stream.Dispose(); throw; }
         try { processor = factory.CreateBuilder().WithLanguage(language).WithThreads(threads).WithNoContext().Build(); }
         catch { factory.Dispose(); throw; }

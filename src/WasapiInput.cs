@@ -58,34 +58,25 @@ static class WasapiInput
         throw new InvalidDataException("Устройство недоступно. Проверьте --devices и выберите источник заново.");
     }
 
-    public static async Task RunAsync(string kind, string selector, int seconds, CancellationToken token,
-        Action<byte[], int>? onPcm = null, Action? onTick = null, Action<bool, int>? meter = null)
+    public static Task RunAsync(string kind, string selector, int seconds, CancellationToken token,
+        Action<byte[], int>? onPcm = null, Action? onTick = null, Action<bool, int>? meter = null, PacketCounter? packets = null) => Task.Factory.StartNew(() =>
     {
         bool mic = kind == "mic";
         var flow = mic ? DataFlow.Capture : DataFlow.Render;
         using var devices = new MMDeviceEnumerator();
         using var device = Select(devices, flow, selector);
         var originalDefault = DefaultKey(devices, flow);
-        using WasapiCapture capture = mic ? new WasapiCapture(device) : new WasapiLoopbackCapture(device);
-        // Shared mode requests Windows' PCM conversion and resampling.
-        capture.WaveFormat = new WaveFormat(16000, 16, 1);
-        var stopped = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        capture.RecordingStopped += (_, e) => stopped.TrySetResult(e.Exception);
+        // One dedicated MTA thread owns all buffer acquisitions and releases. The
+        // high-level DataAvailable event does not include packet positions or flags.
+        using var client = device.AudioClient;
+        var flags = AudioClientStreamFlags.AutoConvertPcm | AudioClientStreamFlags.SrcDefaultQuality;
+        if (!mic) flags |= AudioClientStreamFlags.Loopback;
+        client.Initialize(AudioClientShareMode.Shared, flags, 1_000_000, 0, new WaveFormat(16000, 16, 1), Guid.Empty);
+        var capture = client.AudioCaptureClient;
+        var buffer = new byte[client.BufferSize * 2];
         int peak = 0;
         long samples = 0;
-        capture.DataAvailable += (_, e) =>
-        {
-            if (token.IsCancellationRequested) return;
-            var pcm = MemoryMarshal.Cast<byte, short>(e.Buffer.AsSpan(0, e.BytesRecorded));
-            int level = 0;
-            foreach (short value in pcm) level = Math.Max(level, Math.Abs((int)value));
-            Interlocked.Add(ref samples, pcm.Length);
-            int old;
-            do { old = Volatile.Read(ref peak); }
-            while (level > old && Interlocked.CompareExchange(ref peak, level, old) != old);
-            // NAudio reuses this buffer. Only synchronous reads are allowed.
-            if (!token.IsCancellationRequested) onPcm?.Invoke(e.Buffer, e.BytesRecorded);
-        };
+        packets ??= new PacketCounter();
 
         if (mic) Console.WriteLine("Внимание! Микрофон Teams управляется отдельно. Для приватной диктовки выключите его в звонке.");
         else Console.WriteLine("Захватывается весь звук выбранного выхода, включая другие программы.");
@@ -93,38 +84,54 @@ static class WasapiInput
         token.ThrowIfCancellationRequested();
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         if (seconds > 0) limit.CancelAfter(TimeSpan.FromSeconds(seconds));
-        capture.StartRecording();
+        client.Start();
         try
         {
             meter?.Invoke(true, 0);
             Console.Error.WriteLine($"capture=active source={kind} rate=16000 channels=1 pcm=16");
+            long tick = Environment.TickCount64;
             int ticks = 0;
-            while (!limit.IsCancellationRequested)
+            while (!limit.Token.WaitHandle.WaitOne(10))
             {
-                if (await Task.WhenAny(stopped.Task, Task.Delay(100, limit.Token)) == stopped.Task)
-                    throw await stopped.Task ?? new InvalidDataException("Захват прерван устройством.");
+                while (!limit.IsCancellationRequested && capture.GetNextPacketSize() > 0)
+                {
+                    var ptr = capture.GetBuffer(out int frames, out var packet, out long position, out _);
+                    if (frames == 0) break;
+                    int bytes = checked(frames * 2);
+                    try
+                    {
+                        if (bytes > buffer.Length) Array.Resize(ref buffer, bytes);
+                        if ((packet & AudioClientBufferFlags.Silent) != 0) Array.Clear(buffer, 0, bytes);
+                        else Marshal.Copy(ptr, buffer, 0, bytes);
+                    }
+                    finally { capture.ReleaseBuffer(frames); }
+                    if (limit.IsCancellationRequested) break;
+                    packets.Observe(position, frames, (packet & AudioClientBufferFlags.DataDiscontinuity) != 0,
+                        (packet & AudioClientBufferFlags.TimestampError) != 0);
+                    samples += frames;
+                    foreach (short value in MemoryMarshal.Cast<byte, short>(buffer.AsSpan(0, bytes)))
+                        peak = Math.Max(peak, Math.Abs((int)value));
+                    onPcm?.Invoke(buffer, bytes);
+                }
+                if (Environment.TickCount64 - tick < 50) continue;
+                tick = Environment.TickCount64;
                 onTick?.Invoke();
-                if (++ticks % 5 != 0) continue;
-                var level = Interlocked.Exchange(ref peak, 0);
-                meter?.Invoke(true, 100 * level / 32768);
-                Console.Error.WriteLine($"source={kind} active=1 peak_pct={100 * level / 32768} samples={Interlocked.Read(ref samples)}");
+                if (++ticks % 10 != 0) continue;
+                meter?.Invoke(true, 100 * peak / 32768);
+                Console.Error.WriteLine($"source={kind} active=1 peak_pct={100 * peak / 32768} samples={samples} breaks={packets.Breaks}");
+                peak = 0;
                 if (device.State != DeviceState.Active || DefaultKey(devices, flow) != originalDefault)
-                    throw new InvalidDataException("Устройство отключено или изменился выход/вход по умолчанию. Выберите источник заново.");
+                    throw new InvalidDataException("Устройство отключено или сменилось. Выберите источник заново.");
             }
         }
         finally
         {
-            try
-            {
-                capture.StopRecording();
-                var error = await stopped.Task.WaitAsync(TimeSpan.FromSeconds(5));
-                if (error != null) throw error;
-            }
+            try { client.Stop(); }
             finally
             {
                 meter?.Invoke(false, 0);
-                Console.Error.WriteLine($"capture=stopped source={kind} samples={Interlocked.Read(ref samples)}");
+                Console.Error.WriteLine($"capture=stopped source={kind} samples={samples} breaks={packets.Breaks}");
             }
         }
-    }
+    }, token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 }

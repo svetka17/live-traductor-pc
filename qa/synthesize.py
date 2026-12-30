@@ -29,6 +29,8 @@ elif "--greeting" in sys.argv:
     phrase = "Buenos días. Muchas gracias por la invitación"
 elif "--short" not in sys.argv:
     phrase += " de la mañana"
+if "--fixture" in sys.argv:
+    phrase = sys.argv[sys.argv.index("--fixture") + 1]
 text = (phrase + ".").encode()
 if engine.espeak_Synth(text, len(text) + 1, 0, 1, 0, 1, None, None):
     raise RuntimeError("Synthesis failed")

@@ -2,8 +2,15 @@
 static class ModelFiles
 {
     public const string Base = "ggml-base.bin", Tiny = "ggml-tiny.bin", Hy = "Hy-MT3-1.8B-Q4_K_M.gguf";
+    public const string BaseEn = "ggml-base.en.bin", TinyEn = "ggml-tiny.en.bin";
+    public static string SpeechModel(string profile) => profile switch
+    {
+        "--tiny" => Tiny, "--tiny-en" => TinyEn, "--base-en" => BaseEn, _ => Base
+    };
+    public static bool IsOpus(string profile) => profile is "--tiny" or "--opus" or "--tiny-en" or "--base-en";
     static readonly Dictionary<string, long> Sizes = new()
     {
+        [BaseEn] = 147964211, [TinyEn] = 77704715,
         [Base] = 147951465, [Tiny] = 77691713, [Hy] = 1348432160,
         ["opus/source.spm"] = 829382, ["opus/vocab.json"] = 2746317,
         ["opus/encoder_model_quantized.onnx"] = 52095390,
@@ -32,9 +39,9 @@ static class ModelFiles
             if (Problem(root, name) is string error) throw new InvalidDataException(error);
         }
 
-        if (audio) Require(profile == "--tiny" ? Tiny : Base);
+        if (audio) Require(SpeechModel(profile));
         if (!translate) return;
-        if (profile is "--tiny" or "--opus")
+        if (IsOpus(profile))
         {
             foreach (var name in Names.Where(s => s.StartsWith(OpusFolder(from) + "/", StringComparison.Ordinal))) Require(name);
         }

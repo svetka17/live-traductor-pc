@@ -2,21 +2,28 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
 
-readonly record struct Utterance(long Id, float[] Audio, long SpeechEnd, long QueuedAt);
+readonly record struct Utterance(long Id, float[] Audio, long SpeechEnd, long QueuedAt, string Reason);
 
 // PCM16 at 16 kHz. Keep callbacks independent of both inference and console I/O.
-sealed class SpeechGate(bool replay = false, bool shortPause = false)
+sealed class SpeechGate(bool replay = false, bool shortPause = false, bool sensitive = false, Func<bool>? quicker = null)
 {
     const int FrameSize = 320; // 20 ms
     const int MinSpeechFrames = 6, QuietFrames = 22, PreRollFrames = 10;
     // WAV is bounded to 30 s by Wave.Read and can arrive faster than inference.
-    // Every clip except the final flush consumes at least 6 + 22 frames.
-    const int MaxReplayClips = 30 * 50 / (MinSpeechFrames + QuietFrames) + 1;
+    // Every clip except the final flush consumes at least 4 + 22 frames.
+    const int MaxReplayClips = 30 * 50 / (4 + QuietFrames) + 1;
     // Keep file segmentation stable, even if the live setting is enabled.
-    readonly int quietLimit = shortPause && !replay ? 16 : QuietFrames;
+    int quietLimit = QuietFrames;
+    long received, accepted, droppedSamples, tooShort, shortSamples, forced, weak, padded;
+    bool continuation;
+    public GateStats Snapshot()
+    {
+        lock (sync) return new(received, accepted, droppedSamples, tooShort, shortSamples, forced,
+            weak, sequence, dropped, Reader.Count, active.Count + position + lead.Count, padded);
+    }
     readonly object sync = new();
     readonly Channel<Utterance> queue = Channel.CreateBounded<Utterance>(
-        new BoundedChannelOptions(replay ? MaxReplayClips : 2) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
+        new BoundedChannelOptions(replay ? MaxReplayClips : 4) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
     readonly float[] frame = new float[FrameSize];
     readonly Queue<float> lead = new(PreRollFrames * FrameSize);
     readonly List<float> active = new(16000 * 12);
@@ -32,6 +39,7 @@ sealed class SpeechGate(bool replay = false, bool shortPause = false)
     {
         lock (sync)
         {
+            received += pcm.Length;
             lastCallback = now;
             for (int i = 0; i < pcm.Length; i++)
             {
@@ -48,11 +56,13 @@ sealed class SpeechGate(bool replay = false, bool shortPause = false)
     {
         double energy = 0;
         foreach (float sample in frame) energy += sample * sample;
-        // RMS -42 dBFS, an initial energy gate, not a speech classifier.
-        if (energy >= FrameSize * 0.008 * 0.008)
+        double rms = Math.Sqrt(energy / FrameSize);
+        if (rms is >= 0.0015 and < 0.008) weak += FrameSize;
+        if (rms >= (sensitive ? 0.0015 : 0.008))
         {
             if (voiced == 0)
             {
+                quietLimit = !replay && (quicker?.Invoke() ?? shortPause) ? 16 : QuietFrames;
                 active.AddRange(lead);
                 lead.Clear();
             }
@@ -72,20 +82,37 @@ sealed class SpeechGate(bool replay = false, bool shortPause = false)
         else quiet++;
 
         active.AddRange(frame);
-        if (quiet >= quietLimit || active.Count >= 12 * 16000) FinalizeClip();
+        if (quiet >= quietLimit) FinalizeClip("pause");
+        else if (active.Count >= 6 * 16000 && quiet >= 8) FinalizeClip("valley");
+        else if (active.Count >= 12 * 16000) FinalizeClip("limit");
     }
 
-    void FinalizeClip()
+    void FinalizeClip(string reason)
     {
-        if (voiced >= MinSpeechFrames)
+        if (voiced >= (sensitive ? 4 : MinSpeechFrames) || continuation && voiced > 0)
         {
             long id = ++sequence;
-            if (!queue.Writer.TryWrite(new Utterance(id, active.ToArray(), lastVoice, Stopwatch.GetTimestamp())))
+            var audio = active.ToArray();
+            if (reason == "limit") forced++;
+            if (!queue.Writer.TryWrite(new(id, audio, lastVoice, Stopwatch.GetTimestamp(), reason)))
+            {
+                droppedSamples += audio.Length;
                 Interlocked.Increment(ref dropped);
+                LastDropped = id;
+            }
+            else accepted += audio.Length;
         }
+        else if (voiced > 0)
+        {
+            tooShort++;
+            shortSamples += active.Count;
+        }
+        continuation = reason == "limit";
         active.Clear();
         quiet = voiced = 0;
     }
+
+    public long LastDropped { get; private set; }
 
     // Loopback can stop producing callbacks instead of sending zero-valued samples.
     public void Tick() => Tick(Stopwatch.GetTimestamp());
@@ -94,19 +121,20 @@ sealed class SpeechGate(bool replay = false, bool shortPause = false)
         lock (sync)
         {
             if (Stopwatch.GetElapsedTime(lastCallback, now).TotalMilliseconds >= 20 * quietLimit)
-                Flush();
+                Flush("idle");
         }
     }
 
-    void Flush()
+    void Flush(string reason)
     {
         if (position > 0)
         {
+            padded += FrameSize - position;
             Array.Clear(frame, position, FrameSize - position);
             OnFrame(lastCallback);
             position = 0;
         }
-        FinalizeClip();
+        FinalizeClip(reason);
         lead.Clear();
     }
 
@@ -114,7 +142,7 @@ sealed class SpeechGate(bool replay = false, bool shortPause = false)
     {
         lock (sync)
         {
-            Flush();
+            Flush("end");
             queue.Writer.TryComplete();
         }
     }

@@ -21,10 +21,12 @@ sealed record Direction(string From, string To)
     public void Validate(bool translate, string profile)
     {
         Name(From);
+        if (profile is "--base-en" or "--tiny-en" && From != "en")
+            throw new InvalidDataException("Модель .en распознаёт только английскую речь.");
         if (!translate) return;
         Name(To);
         if (From == To) throw new InvalidDataException("Выберите разные языки или включите только расшифровку.");
-        if ((profile is "--opus" or "--tiny") && !(From is "es" or "en" && To == "ru"))
+        if ((profile is "--opus" or "--tiny" or "--base-en" or "--tiny-en") && !(From is "es" or "en" && To == "ru"))
             throw new InvalidDataException("OPUS поддерживает ES → RU и EN → RU. Выберите Hy-MT3.");
     }
 }
@@ -48,3 +50,35 @@ sealed record DeviceChoice(string Key, string Name, bool Default)
 }
 
 sealed record CaptureState(string Kind, bool Active, int Level, long Dropped);
+
+readonly record struct GateStats(long Received, long Accepted, long DroppedSamples, long Short,
+    long ShortSamples, long Forced, long Weak, long Clips, long Dropped, int Pending, int Buffered, long Padded)
+{
+    public long Outside => Received + Padded - Accepted - DroppedSamples - ShortSamples - Buffered;
+}
+
+sealed record Health(string Kind, GateStats Gate, long Discontinuities, long GapSamples,
+    long Empty, long Failures, long Done, long Cancelled, string Backend, long QueueMs)
+{
+    public string Summary => $"source={Kind} received={Gate.Received} padded={Gate.Padded} queued_samples={Gate.Accepted} " +
+        $"outside={Gate.Outside} short={Gate.Short} short_samples={Gate.ShortSamples} weak={Gate.Weak} " +
+        $"dropped={Gate.Dropped} dropped_samples={Gate.DroppedSamples} cuts={Gate.Forced} gaps={Discontinuities} " +
+        $"position_gap_samples={GapSamples} no_text={Empty} mt_failed={Failures} done={Done} cancelled={Cancelled}";
+}
+
+sealed class PacketCounter
+{
+    long? next;
+    public long Breaks { get; private set; }
+    public long Gaps { get; private set; }
+    public void Observe(long start, int count, bool discontinuity, bool invalidClock)
+    {
+        if (invalidClock) { next = null; return; }
+        if (next is long previous && discontinuity)
+        {
+            Breaks++;
+            Gaps += Math.Max(0, start - previous);
+        }
+        next = start + count;
+    }
+}

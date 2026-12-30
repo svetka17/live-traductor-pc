@@ -1,14 +1,17 @@
 using System.Diagnostics;
 using System.Text;
 
+if (args is ["--asr-worker", var model, var lang]) return GpuSpeech.Serve(model, lang);
 Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
 var total = Stopwatch.StartNew();
 using var cancel = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; cancel.Cancel(); };
 try
 {
+    bool gpu = args is ["--asr-gpu", ..];
+    if (gpu) args = args[1..];
     var profile = "--hy";
-    if (args is ["--opus" or "--tiny" or "--hy" or "--vulkan" or "--auto", ..])
+    if (args is ["--opus" or "--tiny" or "--base-en" or "--tiny-en" or "--hy" or "--vulkan" or "--auto", ..])
     {
         profile = args[0];
         args = args[1..];
@@ -19,6 +22,8 @@ try
         pair = Direction.Parse(languagePair);
         args = args[2..];
     }
+    bool quiet = args is ["--quiet", ..];
+    if (quiet) args = args[1..];
     if (args is ["--devices"] or ["--probe", ..])
     {
         if (!OperatingSystem.IsWindows()) throw new InvalidDataException("Для WASAPI нужна Windows.");
@@ -34,7 +39,7 @@ try
         }
         return 0;
     }
-    if (args is ["--live" or "--replay", ..])
+    if (args is ["--live" or "--replay" or "--paced", ..])
     {
         bool live = args[0] == "--live";
         bool liveTranslate = args[^1] != "--transcribe";
@@ -46,14 +51,14 @@ try
         int seconds = 0;
         if (args.Length == 4 && (!int.TryParse(args[3], out seconds) || seconds is < 1 or > 3600))
             throw new InvalidDataException("Укажите длительность от 1 до 3600 секунд.");
-        using var pipeline = new Session(true, liveTranslate, profile, total, pair);
-        await LivePipeline.RunAsync(live ? args[1] : "replay", live ? args[2] : args[1], seconds, pipeline, cancel.Token);
+        using var pipeline = new Session(true, liveTranslate, profile, total, pair, gpu) { Sensitive = quiet };
+        await LivePipeline.RunAsync(live ? args[1] : args[0][2..], live ? args[2] : args[1], seconds, pipeline, cancel.Token);
         return 0;
     }
     if (args is ["--session"] or ["--wav-session"] or ["--wav-session", "--transcribe"])
     {
         var audio = args[0] == "--wav-session";
-        using var stream = new Session(audio, args.Length == 1, profile, total, pair);
+        using var stream = new Session(audio, args.Length == 1, profile, total, pair, gpu);
         await stream.WarmUpAsync(cancel.Token);
         while (await Console.In.ReadLineAsync(cancel.Token) is { } line)
         {
@@ -83,7 +88,7 @@ try
         Console.WriteLine("После профиля можно задать --pair es-ru, en-ru, ru-es, ru-en, es-en или en-es.");
         Console.WriteLine("LiveTraductor [PROFILE] (--live (loopback | mic) (default | ID) [seconds] | --replay FILE) [--transcribe]");
         Console.WriteLine("LiveTraductor --devices | --probe (loopback | mic) (default | ID) [seconds]");
-        Console.WriteLine("LiveTraductor [--hy | --opus | --tiny | --vulkan | --auto] [--session | --wav-session | --text \"Buenos días\" | --wav FILE [--transcribe]] [--repeat N]");
+        Console.WriteLine("LiveTraductor [--asr-gpu] [--hy | --base-en | --tiny-en | --opus | --tiny | --vulkan | --auto] [--session | --wav-session | --text \"Buenos días\" | --wav FILE [--transcribe]] [--repeat N]");
         return 0;
     }
     bool wav = args is ["--wav", _] or ["--wav", _, "--transcribe"];
@@ -109,7 +114,7 @@ try
         if (string.IsNullOrEmpty(input)) throw new InvalidDataException("Пустая фраза.");
     }
 
-    using var session = new Session(wav, translate, profile, total, pair);
+    using var session = new Session(wav, translate, profile, total, pair, gpu);
     for (int i = 1; i <= repeat; ++i)
         await session.ProcessAsync(input, samples, cancel.Token, wav ? "file" : "text");
     return 0;

@@ -9,9 +9,12 @@ sealed class Session : IDisposable
     readonly bool requestedGpu;
     readonly int threads = Math.Clamp(Environment.ProcessorCount - 2, 1, 4);
     static string HyPath => Path.Combine(AppContext.BaseDirectory, "models", ModelFiles.Hy);
-    public string Backend => translator switch
+    public string SpeechBackend => recognizer is GpuSpeech gpu
+        ? gpu.OnCpu ? "ASR CPU (резерв)" : "ASR Vulkan (запрос)" : "ASR CPU";
+    public string Backend => SpeechBackend + " · " + TranslationBackend;
+    string TranslationBackend => translator switch
     {
-        null => "Whisper · CPU · без перевода",
+        null => "без перевода",
         OpusTranslator => "OPUS · CPU",
         HyTranslator { RequestedVulkan: true } => "Hy · Vulkan0 запрошен",
         _ when requestedGpu => "Hy · CPU (Vulkan недоступен, повторите после перезапуска)",
@@ -21,8 +24,12 @@ sealed class Session : IDisposable
     readonly Direction direction;
     public Action<Caption>? Updated { get; init; }
     int count;
+    public bool Sensitive { get; init; }
+    public Func<bool>? Quicker { get; init; }
+    public Action<Health>? Report { get; init; }
+    public long Empty, Failures, Done;
 
-    public Session(bool audio, bool translate, string profile, Stopwatch clock, Direction? languages = null)
+    public Session(bool audio, bool translate, string profile, Stopwatch clock, Direction? languages = null, bool speechGpu = false)
     {
         direction = languages ?? Direction.Default;
         direction.Validate(translate, profile);
@@ -33,13 +40,14 @@ sealed class Session : IDisposable
         ModelFiles.Check(root, profile, audio, translate, direction.From);
 
         var load = Stopwatch.StartNew();
-        var asr = profile == "--tiny" ? ModelFiles.Tiny : ModelFiles.Base;
-        if (audio) recognizer = new WhisperRecognizer(Path.Combine(root, asr), threads, direction.From);
+        var asr = Path.Combine(root, ModelFiles.SpeechModel(profile));
+        if (audio) recognizer = speechGpu ? new GpuSpeech(asr, threads, direction.From)
+            : new WhisperRecognizer(asr, threads, direction.From);
         long asrLoad = load.ElapsedMilliseconds;
         try
         {
             if (translate)
-                translator = profile is "--opus" or "--tiny"
+                translator = ModelFiles.IsOpus(profile)
                     ? new OpusTranslator(Path.Combine(root, ModelFiles.OpusFolder(direction.From)), threads, direction.From)
                     : new HyTranslator(HyPath, threads, requestedGpu, direction);
         }
@@ -96,7 +104,8 @@ sealed class Session : IDisposable
         long asr = timer.ElapsedMilliseconds;
         if (text.Length == 0)
         {
-            Console.Error.WriteLine($"run={i} no_speech=1 asr_ms={asr}");
+            Interlocked.Increment(ref Empty);
+            Console.Error.WriteLine($"source={source} id={id ?? i} run={i} no_speech=1 asr_ms={asr}");
             return;
         }
         token.ThrowIfCancellationRequested();
@@ -113,12 +122,21 @@ sealed class Session : IDisposable
         var mtStart = timer.ElapsedMilliseconds;
         if (translator != null)
         {
-            var translated = await translator.TranslateAsync(text, token);
+            string translated;
+            try { translated = await translator.TranslateAsync(text, token); }
+            catch (InvalidDataException) when (id.HasValue && Updated != null)
+            {
+                Interlocked.Increment(ref Failures);
+                Console.Error.WriteLine($"source={source} id={id} mt_failed=1");
+                Updated(caption with { Final = true, LatencyMs = Age() });
+                return;
+            }
             token.ThrowIfCancellationRequested();
             Updated?.Invoke(caption with { Translation = translated, Final = true, LatencyMs = Age(),
                 Times = stages with { Mt = timer.ElapsedMilliseconds - mtStart } });
             if (Updated == null) Console.WriteLine($"{direction.To.ToUpperInvariant()}  {translated}");
         }
+        Interlocked.Increment(ref Done);
         var elapsed = timer.ElapsedMilliseconds;
         var finalAge = Age();
         using var process = Process.GetCurrentProcess();

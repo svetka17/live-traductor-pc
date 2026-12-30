@@ -10,7 +10,7 @@ $zip = "$app.zip"
 if ((Test-Path -LiteralPath $app) -or (Test-Path -LiteralPath $zip)) { throw 'Output exists' }
 dotnet publish (Join-Path $root "$project/LiveTraductor.csproj") -c Release -r win-x64 --self-contained true -p:DebugType=None -o $app
 if ($LASTEXITCODE) { throw 'Publish failed' }
-foreach ($file in 'LiveTraductor.exe','coreclr.dll','NAudio.Wasapi.dll','runtimes/win-x64/whisper.dll','runtimes/win-x64/native/avx2/llama.dll','runtimes/win-x64/native/vulkan/ggml-vulkan.dll') {
+foreach ($file in 'LiveTraductor.exe','coreclr.dll','NAudio.Wasapi.dll','runtimes/win-x64/whisper.dll','runtimes/vulkan/win-x64/ggml-vulkan-whisper.dll','runtimes/win-x64/native/avx2/llama.dll','runtimes/win-x64/native/vulkan/ggml-vulkan.dll') {
     if (!(Test-Path -LiteralPath (Join-Path $app $file))) { throw "Missing $file" }
 }
 [void][IO.Directory]::CreateDirectory((Join-Path $app 'scripts'))
@@ -63,7 +63,7 @@ $archive = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]:
 try {
     foreach ($item in (Get-ChildItem -LiteralPath $app -File -Recurse)) {
         $entry = $item.FullName.Substring($app.Length+1).Replace('\','/')
-        if ($entry -match '^runtimes/(?!win-x64/)') { continue }
+        if ($entry -match '^runtimes/(?!(?:vulkan/)?win-x64/)') { continue }
         [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
             $archive, $item.FullName, $entry, [IO.Compression.CompressionLevel]::Fastest)
     }

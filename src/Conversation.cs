@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Threading.Channels;
 
 sealed record ConversationOptions(string Kind, string Output, string Mic, string Profile, Direction Pair,
-    bool Transcribe, bool Hold, bool ShortPause = false);
+    bool Transcribe, bool Hold, bool ShortPause = false, bool SpeechGpu = false, bool Sensitive = false);
 
 /// Owns the engines, not the windows. A pause closes capture and drains pending speech.
 /// A stop cancels inference as well. A push-to-talk release ends only the current mic input.
@@ -17,6 +17,9 @@ sealed class Conversation(ConversationOptions options, Action<Caption> caption, 
     Session? primary, reply;
     long next;
     bool ready;
+    volatile bool shortPause = options.ShortPause;
+    public Action<Health>? Report { get; init; }
+    public void SetShortPause(bool value) => shortPause = value;
 
     public void Pause()
     {
@@ -55,8 +58,11 @@ sealed class Conversation(ConversationOptions options, Action<Caption> caption, 
     {
         stop.Token.ThrowIfCancellationRequested();
         long id = 0;
-        var engine = new Session(true, !transcribe, options.Profile, Stopwatch.StartNew(), pair)
+        var engine = new Session(true, !transcribe, options.Profile, Stopwatch.StartNew(), pair, options.SpeechGpu)
         {
+            Sensitive = options.Sensitive,
+            Quicker = () => shortPause,
+            Report = Report,
             Updated = line =>
             {
                 if (id == 0) id = Interlocked.Increment(ref next);

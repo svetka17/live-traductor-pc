@@ -32,17 +32,17 @@ gate.Tick(time + 2 * Stopwatch.Frequency);
 Check(gate.Reader.TryRead(out var second) && second.Id == 2 && second.SpeechEnd == time
     && gate.Reader.Count == 0, "loopback stopped sending data, emit once");
 
-for (int i = 0; i < 4; i++)
+for (int i = 0; i < 6; i++)
 {
     gate.Push(Frames(7, speech), time);
     gate.Push(Frames(23, 0), time);
 }
-Check(gate.Reader.Count == 2 && gate.Dropped == 2, "bounded queue and explicit dropped count");
+Check(gate.Reader.Count == 4 && gate.Dropped == 2, "bounded queue and explicit dropped count");
 while (gate.Reader.TryRead(out _)) { }
 gate.Push(Frames(607, speech), time);
 gate.Complete();
 Check(gate.Reader.TryRead(out var a) && gate.Reader.TryRead(out var b)
-    && a.Id == 7 && b.Id == 8 && a.Audio.Length == 192000
+    && a.Id == 9 && b.Id == 10 && a.Audio.Length == 192000
     && a.Audio.Concat(b.Audio).Count(s => s == speech / 32768f) == 607 * 320
     && gate.Reader.Completion.IsCompleted, "long speech split and final flush without duplicates");
 
@@ -72,3 +72,41 @@ var ms = Stopwatch.Frequency / 1000;
 var stages = StageTimes.Measure(time, time + 440 * ms, time + 540 * ms, 123);
 Check(stages.Wait == 440 && stages.Queue == 100 && stages.Asr == 123 && stages.Mt == null &&
     StageTimes.Measure(null, null, time, 8).Wait == -1, "separate endpoint, queue, ASR and file timings");
+
+var packet = new PacketCounter();
+packet.Observe(0, 160, true, false);
+packet.Observe(160, 160, false, false);
+packet.Observe(640, 160, true, false);
+packet.Observe(2000, 160, true, true);
+packet.Observe(5000, 160, false, false);
+Check(packet.Breaks == 1 && packet.Gaps == 320, "packet flags, first packet and invalid clock");
+
+var low = new SpeechGate(sensitive: true);
+low.Push(Frames(5, 90), time);
+low.Push(Frames(22, 0), time);
+low.Push(Frames(1, speech), time);
+low.Complete();
+Check(low.Reader.Count == 1 && low.Snapshot().Short == 1 && low.Snapshot().ShortSamples == 320, "soft speech and short transient accounting");
+var totals = gate.Snapshot();
+Check(totals.DroppedSamples > 0 && totals.Forced == 1 && totals.Buffered == 0 && totals.Outside >= 0 &&
+    totals.Received + totals.Padded == totals.Accepted + totals.Outside + totals.ShortSamples + totals.DroppedSamples,
+    "sample accounting after overload");
+var change = false;
+var mutable = new SpeechGate(quicker: () => change);
+mutable.Push(Frames(10, speech), time);
+change = true;
+mutable.Push(Frames(16, 0), time);
+Check(mutable.Reader.Count == 0, "current endpoint is immutable");
+mutable.Push(Frames(6, 0), time);
+mutable.Push(Frames(10, speech), time);
+mutable.Push(Frames(16, 0), time);
+Check(mutable.Reader.Count == 2, "new endpoint at next speech boundary");
+var continuous = new SpeechGate();
+continuous.Push(Frames(310, speech), time);
+continuous.Push(Frames(8, 0), time);
+continuous.Push(Frames(602, speech), time);
+continuous.Complete();
+Check(continuous.Reader.TryRead(out var one) && one.Reason == "valley" &&
+    continuous.Reader.TryRead(out var two) && two.Reason == "limit" &&
+    continuous.Reader.TryRead(out var three) && three.Audio.Length == 640 &&
+    continuous.Snapshot().Accepted == 920 * 320, "no lost short tail or duplication after hard cut");
