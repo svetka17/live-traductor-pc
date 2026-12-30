@@ -13,6 +13,21 @@ try
         profile = args[0];
         args = args[1..];
     }
+    if (args is ["--devices"] or ["--probe", ..])
+    {
+        if (!OperatingSystem.IsWindows()) throw new InvalidDataException("Для WASAPI нужна Windows.");
+        if (args is ["--devices"]) WasapiInput.List();
+        else
+        {
+            if (args is not ["--probe", "loopback" or "mic", _, ..] || args.Length > 4)
+                throw new InvalidDataException("Проверьте параметры --probe.");
+            int seconds = 10;
+            if (args.Length == 4 && (!int.TryParse(args[3], out seconds) || seconds is < 1 or > 3600))
+                throw new InvalidDataException("Укажите длительность от 1 до 3600 секунд.");
+            await WasapiInput.RunAsync(args[1], args[2], seconds, cancel.Token);
+        }
+        return 0;
+    }
     if (args is ["--session"] or ["--wav-session"] or ["--wav-session", "--transcribe"])
     {
         var audio = args[0] == "--wav-session";
@@ -43,6 +58,7 @@ try
 
     if (args is ["--help"])
     {
+        Console.WriteLine("LiveTraductor --devices | --probe (loopback | mic) (default | ID) [seconds]");
         Console.WriteLine("LiveTraductor [--hy | --opus | --tiny | --vulkan] [--session | --wav-session | --text \"Buenos días\" | --wav FILE [--transcribe]] [--repeat N]");
         return 0;
     }
