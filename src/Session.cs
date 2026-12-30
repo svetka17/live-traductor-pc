@@ -18,7 +18,7 @@ sealed class Session : IDisposable
         total = clock;
         int threads = Math.Clamp(Environment.ProcessorCount - 2, 1, 4);
         var root = Path.Combine(AppContext.BaseDirectory, "models");
-        ModelFiles.Check(root, profile, audio, translate);
+        ModelFiles.Check(root, profile, audio, translate, direction.From);
 
         var load = Stopwatch.StartNew();
         var asr = profile == "--tiny" ? ModelFiles.Tiny : ModelFiles.Base;
@@ -28,7 +28,7 @@ sealed class Session : IDisposable
         {
             if (translate)
                 translator = profile is "--opus" or "--tiny"
-                    ? new OpusTranslator(Path.Combine(root, "opus"), threads)
+                    ? new OpusTranslator(Path.Combine(root, ModelFiles.OpusFolder(direction.From)), threads, direction.From)
                     : new HyTranslator(Path.Combine(root, ModelFiles.Hy), threads, profile == "--vulkan", direction);
         }
         catch { recognizer?.Dispose(); throw; }
@@ -47,10 +47,11 @@ sealed class Session : IDisposable
     }
 
     public async Task ProcessAsync(string? input, float[]? samples, CancellationToken token,
-        string source = "file", long? speechEnd = null, long? id = null)
+        string source = "file", long? speechEnd = null, long? id = null, long? queuedAt = null)
     {
         int i = ++count;
         long Age() => speechEnd.HasValue ? (long)Stopwatch.GetElapsedTime(speechEnd.Value).TotalMilliseconds : -1;
+        var started = Stopwatch.GetTimestamp();
         var age = Age();
         var timer = Stopwatch.StartNew();
         long first = -1;
@@ -65,7 +66,8 @@ sealed class Session : IDisposable
         token.ThrowIfCancellationRequested();
         var time = DateTime.Now;
         if (speechEnd.HasValue) time = time.AddMilliseconds(-Age());
-        var caption = new Caption(source, id ?? i, time, text, null, translator == null, Age());
+        var stages = StageTimes.Measure(speechEnd, queuedAt, started, asr);
+        var caption = new Caption(source, id ?? i, time, text, null, translator == null, Age(), stages);
         Updated?.Invoke(caption);
         if (Updated == null)
         {
@@ -77,7 +79,8 @@ sealed class Session : IDisposable
         {
             var translated = await translator.TranslateAsync(text, token);
             token.ThrowIfCancellationRequested();
-            Updated?.Invoke(caption with { Translation = translated, Final = true, LatencyMs = Age() });
+            Updated?.Invoke(caption with { Translation = translated, Final = true, LatencyMs = Age(),
+                Times = stages with { Mt = timer.ElapsedMilliseconds - mtStart } });
             if (Updated == null) Console.WriteLine($"{direction.To.ToUpperInvariant()}  {translated}");
         }
         var elapsed = timer.ElapsedMilliseconds;
@@ -85,7 +88,7 @@ sealed class Session : IDisposable
         using var process = Process.GetCurrentProcess();
         Console.Error.WriteLine($"run={i} first_segment_ms={first} asr_ms={asr} mt_ms={elapsed - mtStart} " +
             $"elapsed_ms={elapsed} total_ms={total.ElapsedMilliseconds} peak_mib={process.PeakWorkingSet64 / 1048576} " +
-            $"source={source} id={id ?? i} start_age_ms={age} final_age_ms={finalAge}");
+            $"source={source} id={id ?? i} wait_ms={stages.Wait} queue_ms={stages.Queue} start_age_ms={age} final_age_ms={finalAge}");
     }
 
     public void Dispose()

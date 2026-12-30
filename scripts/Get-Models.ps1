@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$AppDir,
-    [ValidateSet('Hy', 'Opus', 'Tiny', 'All')][string]$Profile = 'Hy'
+    [ValidateSet('Hy', 'Opus', 'Tiny', 'OpusEn', 'TinyEn', 'BaseAsr', 'TinyAsr', 'All')][string]$Profile = 'Hy'
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -31,13 +31,14 @@ function Get-VerifiedModel([string]$Uri, [string]$Sha256) {
 if ($Profile -in 'Hy','All') {
     Get-VerifiedModel 'https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/02969629feae5b30a9c084179517a5de188f8862/Hy-MT3-1.8B-Q4_K_M.gguf' 'bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942'
 }
-if ($Profile -in 'Hy','Opus','All') {
+if ($Profile -in 'Hy','Opus','OpusEn','BaseAsr','All') {
     Get-VerifiedModel 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin' '60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe'
 }
-if ($Profile -in 'Tiny','All') {
+if ($Profile -in 'Tiny','TinyEn','TinyAsr','All') {
     Get-VerifiedModel 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.bin' 'be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21'
 }
-if ($Profile -ne 'Hy') {
+$models = $folder
+if ($Profile -in 'Tiny','Opus','All') {
     $folder = Join-Path $folder 'opus'
     [void][IO.Directory]::CreateDirectory($folder)
     $repo = 'https://huggingface.co/Xenova/opus-mt-es-ru/resolve/268ccd60bde3cabde17068d482ca6930512f1a85'
@@ -45,4 +46,14 @@ if ($Profile -ne 'Hy') {
     Get-VerifiedModel "$repo/vocab.json" 'd81cea81bca9898107f3eb07dfaed23252d4f922dec7552af7039a821a756db1'
     Get-VerifiedModel "$repo/onnx/encoder_model_quantized.onnx" '04702c95f2380c074b9458735fffe44b095ef1a7632f0e13a7f7c7440d995241'
     Get-VerifiedModel "$repo/onnx/decoder_model_quantized.onnx" '648cc96da4127a7ad9623e0d7f6da5c103a4438c64c697cb4fe9ff76148f7819'
+}
+
+if ($Profile -in 'TinyEn','OpusEn','All') {
+    $folder = Join-Path $models 'opus-en'
+    [void][IO.Directory]::CreateDirectory($folder)
+    $repo = 'https://huggingface.co/Xenova/opus-mt-en-ru/resolve/e050376e960175e8ddc5cff85025dc8436cddd68'
+    Get-VerifiedModel "$repo/source.spm" '16bebef1389a0b8ab452772c4e35b9e605e5713f8ac7baa71ca701394eaa086d'
+    Get-VerifiedModel "$repo/vocab.json" '5cf0d95d930d8d3e783c9e2f46a72f08b43a18060dab4ddefbcb66a733efedcb'
+    Get-VerifiedModel "$repo/onnx/encoder_model_quantized.onnx" '97f28d8295d231b7da721ded06fa8c034787df2122cd8f85b904abdc4d15bd53'
+    Get-VerifiedModel "$repo/onnx/decoder_model_quantized.onnx" '7e4e602c31130176b086cd4bf31d6d08d44a6a367617e910870e0ea3e5408574'
 }

@@ -24,13 +24,23 @@ sealed record Direction(string From, string To)
         if (!translate) return;
         Name(To);
         if (From == To) throw new InvalidDataException("Выберите разные языки или включите только расшифровку.");
-        if ((profile is "--opus" or "--tiny") && this != Default)
-            throw new InvalidDataException("OPUS работает только с ES → RU. Выберите Hy-MT3.");
+        if ((profile is "--opus" or "--tiny") && !(From is "es" or "en" && To == "ru"))
+            throw new InvalidDataException("OPUS поддерживает ES → RU и EN → RU. Выберите Hy-MT3.");
     }
 }
 
 sealed record Caption(string Source, long Id, DateTime Time, string Original, string? Translation,
-    bool Final, long LatencyMs);
+    bool Final, long LatencyMs, StageTimes? Times = null);
+
+sealed record StageTimes(long Wait, long Queue, long Asr, long? Mt, long? SpeechEnd)
+{
+    public static StageTimes Measure(long? end, long? queued, long started, long asr)
+    {
+        static long Ms(long a, long b) => Math.Max(0, (long)System.Diagnostics.Stopwatch.GetElapsedTime(a, b).TotalMilliseconds);
+        return new(end.HasValue && queued.HasValue ? Ms(end.Value, queued.Value) : -1,
+            queued.HasValue ? Ms(queued.Value, started) : -1, asr, null, end);
+    }
+}
 
 sealed record DeviceChoice(string Key, string Name, bool Default)
 {

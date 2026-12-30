@@ -4,10 +4,10 @@ static class LivePipeline
 {
     public static async Task RunAsync(string kind, string selector, int seconds, Session session,
         CancellationToken token, Action<CaptureState>? meter = null, bool warm = true,
-        CancellationToken endCapture = default, Action? fault = null)
+        CancellationToken endCapture = default, Action? fault = null, bool shortPause = false)
     {
         token.ThrowIfCancellationRequested();
-        var gate = new SpeechGate(kind == "replay");
+        var gate = new SpeechGate(kind == "replay", shortPause);
         using var work = CancellationTokenSource.CreateLinkedTokenSource(token);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, endCapture);
         long reported = 0;
@@ -28,7 +28,7 @@ static class LivePipeline
                     work.Token.ThrowIfCancellationRequested();
                     Console.Error.WriteLine($"source={kind} pending={gate.Reader.Count} id={clip.Id}");
                     await session.ProcessAsync(null, clip.Audio, work.Token, kind,
-                        kind == "replay" ? null : clip.SpeechEnd, clip.Id);
+                        kind == "replay" ? null : clip.SpeechEnd, clip.Id, clip.QueuedAt);
                 }
             }
             catch (Exception) when (!work.IsCancellationRequested)

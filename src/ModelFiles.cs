@@ -7,7 +7,10 @@ static class ModelFiles
         [Base] = 147951465, [Tiny] = 77691713, [Hy] = 1348432160,
         ["opus/source.spm"] = 829382, ["opus/vocab.json"] = 2746317,
         ["opus/encoder_model_quantized.onnx"] = 52095390,
-        ["opus/decoder_model_quantized.onnx"] = 59031466
+        ["opus/decoder_model_quantized.onnx"] = 59031466,
+        ["opus-en/source.spm"] = 802781, ["opus-en/vocab.json"] = 2726796,
+        ["opus-en/encoder_model_quantized.onnx"] = 51628446,
+        ["opus-en/decoder_model_quantized.onnx"] = 58560874
     };
 
     public static IEnumerable<string> Names => Sizes.Keys;
@@ -20,7 +23,9 @@ static class ModelFiles
         return null;
     }
 
-    public static void Check(string root, string profile, bool audio, bool translate)
+    public static string OpusFolder(string from) => from == "en" ? "opus-en" : "opus";
+
+    public static void Check(string root, string profile, bool audio, bool translate, string from)
     {
         void Require(string name)
         {
@@ -31,7 +36,7 @@ static class ModelFiles
         if (!translate) return;
         if (profile is "--tiny" or "--opus")
         {
-            foreach (var name in Names.Where(s => s.StartsWith("opus/", StringComparison.Ordinal))) Require(name);
+            foreach (var name in Names.Where(s => s.StartsWith(OpusFolder(from) + "/", StringComparison.Ordinal))) Require(name);
         }
         else Require(Hy);
     }

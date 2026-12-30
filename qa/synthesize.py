@@ -8,8 +8,8 @@ import espeakng_loader
 
 engine = espeakng_loader.load_library()
 rate = engine.espeak_Initialize(2, 0, espeakng_loader.get_data_path().encode(), 0)
-if rate <= 0 or engine.espeak_SetVoiceByName(b"es") != 0:
-    raise RuntimeError("Spanish voice unavailable")
+if rate <= 0 or engine.espeak_SetVoiceByName(b"en-us" if "--english" in sys.argv else b"es") != 0:
+    raise RuntimeError("Requested voice unavailable")
 engine.espeak_SetParameter(1, 145, 0)
 samples = bytearray()
 
@@ -23,7 +23,9 @@ def collect(data, count, events):
 
 engine.espeak_SetSynthCallback(collect)
 phrase = "Buenos días. La reunión empieza a las diez"
-if "--greeting" in sys.argv:
+if "--english" in sys.argv:
+    phrase = "Thank you for the invitation"
+elif "--greeting" in sys.argv:
     phrase = "Buenos días. Muchas gracias por la invitación"
 elif "--short" not in sys.argv:
     phrase += " de la mañana"

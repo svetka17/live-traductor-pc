@@ -3,29 +3,34 @@ using Microsoft.ML.Tokenizers;
 using System.Text;
 using System.Text.Json;
 
-// Only for the pinned Marian ES -> RU export. SentencePiece's local IDs differ
-// from Marian's joint ES/RU vocabulary. Map the pieces before running the encoder.
+// Only for the pinned Marian ES/EN -> RU exports. SentencePiece's local IDs differ
+// from Marian's joint bilingual vocabulary. Map the pieces before running the encoder.
 sealed class OpusTranslator : ITranslator
 {
-    const int Start = 63429;
+    readonly int start;
     readonly InferenceSession encoder;
     readonly InferenceSession decoder;
     readonly SentencePieceTokenizer tokenizer;
     readonly Dictionary<string, int> vocab;
-    readonly string[] pieces = new string[Start + 1];
+    readonly string[] pieces;
 
-    public OpusTranslator(string folder, int threads)
+    public OpusTranslator(string folder, int threads, string language)
     {
         string FilePath(string name)
         {
             var path = Path.Combine(folder, name);
-            if (!File.Exists(path)) throw new InvalidDataException($"Добавьте models/opus/{name}.");
+            if (!File.Exists(path)) throw new InvalidDataException($"Добавьте models/{Path.GetFileName(folder)}/{name}.");
             return path;
         }
 
         using var spm = File.OpenRead(FilePath("source.spm"));
         tokenizer = SentencePieceTokenizer.Create(spm, false, false);
         vocab = JsonSerializer.Deserialize<Dictionary<string, int>>(File.ReadAllBytes(FilePath("vocab.json")))!;
+        start = language == "en" ? 62517 : 63429;
+        if (vocab.Count != start + 1 || vocab.GetValueOrDefault("<pad>") != start ||
+            vocab.GetValueOrDefault("<unk>") != 1 || vocab.GetValueOrDefault("</s>", -1) != 0)
+            throw new InvalidDataException("Неверный словарь OPUS. Проверьте профиль и SHA-256.");
+        pieces = new string[start + 1];
         foreach (var (piece, id) in vocab) pieces[id] = piece;
         OrtEnv.Instance().DisableTelemetryEvents();
         using var options = new SessionOptions { IntraOpNumThreads = threads, InterOpNumThreads = 1 };
@@ -46,7 +51,7 @@ sealed class OpusTranslator : ITranslator
         using var mask = Row(Enumerable.Repeat(1L, ids.Length).ToArray());
         using var run = new RunOptions();
         using var hidden = encoder.Run(run, ["input_ids", "attention_mask"], [input, mask], ["last_hidden_state"]);
-        var generated = new List<long> { Start };
+        var generated = new List<long> { start };
         var result = new StringBuilder();
         while (generated.Count <= 128)
         {

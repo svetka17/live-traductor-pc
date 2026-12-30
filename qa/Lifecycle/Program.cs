@@ -105,7 +105,7 @@ sealed record LivePipeline(string Kind, Session Engine, CancellationToken End, A
     }
 
     public static async Task RunAsync(string kind, string selector, int seconds, Session engine,
-        CancellationToken token, Action<CaptureState> meter, bool warm, CancellationToken end, Action fault)
+        CancellationToken token, Action<CaptureState> meter, bool warm, CancellationToken end, Action fault, bool shortPause)
     {
         var item = new LivePipeline(kind, engine, end, fault);
         using var release = end.Register(() => item.completion.TrySetResult());

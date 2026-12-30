@@ -57,3 +57,18 @@ replay.Complete();
 Check(replay.Dropped == 0 && replay.Reader.Count == 54 &&
     Enumerable.Range(1, 54).All(id => replay.Reader.TryRead(out var clip) && clip.Id == id),
     "30 s replay retains all 54 utterances before inference starts");
+
+var quick = new SpeechGate(shortPause: true);
+quick.Push(Frames(10, speech), time);
+quick.Push(Frames(15, 0), time);
+Check(quick.Reader.Count == 0, "300 ms internal pause retained");
+quick.Push(Frames(1, 0), time);
+Check(quick.Reader.Count == 1, "opt-in 320 ms endpoint");
+var normal = new SpeechGate();
+normal.Push(Frames(10, speech), time);
+normal.Push(Frames(16, 0), time);
+Check(normal.Reader.Count == 0, "default still waits 440 ms");
+var ms = Stopwatch.Frequency / 1000;
+var stages = StageTimes.Measure(time, time + 440 * ms, time + 540 * ms, 123);
+Check(stages.Wait == 440 && stages.Queue == 100 && stages.Asr == 123 && stages.Mt == null &&
+    StageTimes.Measure(null, null, time, 8).Wait == -1, "separate endpoint, queue, ASR and file timings");

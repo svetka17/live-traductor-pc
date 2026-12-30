@@ -2,16 +2,18 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
 
-readonly record struct Utterance(long Id, float[] Audio, long SpeechEnd);
+readonly record struct Utterance(long Id, float[] Audio, long SpeechEnd, long QueuedAt);
 
 // PCM16 at 16 kHz. Keep callbacks independent of both inference and console I/O.
-sealed class SpeechGate(bool replay = false)
+sealed class SpeechGate(bool replay = false, bool shortPause = false)
 {
     const int FrameSize = 320; // 20 ms
     const int MinSpeechFrames = 6, QuietFrames = 22, PreRollFrames = 10;
     // WAV is bounded to 30 s by Wave.Read and can arrive faster than inference.
     // Every clip except the final flush consumes at least 6 + 22 frames.
     const int MaxReplayClips = 30 * 50 / (MinSpeechFrames + QuietFrames) + 1;
+    // Keep file segmentation stable, even if the live setting is enabled.
+    readonly int quietLimit = shortPause && !replay ? 16 : QuietFrames;
     readonly object sync = new();
     readonly Channel<Utterance> queue = Channel.CreateBounded<Utterance>(
         new BoundedChannelOptions(replay ? MaxReplayClips : 2) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
@@ -70,7 +72,7 @@ sealed class SpeechGate(bool replay = false)
         else quiet++;
 
         active.AddRange(frame);
-        if (quiet >= QuietFrames || active.Count >= 12 * 16000) FinalizeClip();
+        if (quiet >= quietLimit || active.Count >= 12 * 16000) FinalizeClip();
     }
 
     void FinalizeClip()
@@ -78,7 +80,7 @@ sealed class SpeechGate(bool replay = false)
         if (voiced >= MinSpeechFrames)
         {
             long id = ++sequence;
-            if (!queue.Writer.TryWrite(new Utterance(id, active.ToArray(), lastVoice)))
+            if (!queue.Writer.TryWrite(new Utterance(id, active.ToArray(), lastVoice, Stopwatch.GetTimestamp())))
                 Interlocked.Increment(ref dropped);
         }
         active.Clear();
@@ -91,7 +93,7 @@ sealed class SpeechGate(bool replay = false)
     {
         lock (sync)
         {
-            if (Stopwatch.GetElapsedTime(lastCallback, now).TotalMilliseconds >= 440)
+            if (Stopwatch.GetElapsedTime(lastCallback, now).TotalMilliseconds >= 20 * quietLimit)
                 Flush();
         }
     }

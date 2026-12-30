@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Threading.Channels;
 
 sealed record ConversationOptions(string Kind, string Output, string Mic, string Profile, Direction Pair,
-    bool Transcribe, bool Hold);
+    bool Transcribe, bool Hold, bool ShortPause = false);
 
 /// Owns the engines, not the windows. A pause closes capture and drains pending speech.
 /// A stop cancels inference as well. A push-to-talk release ends only the current mic input.
@@ -84,7 +84,7 @@ sealed class Conversation(ConversationOptions options, Action<Caption> caption, 
             {
                 using var input = CancellationTokenSource.CreateLinkedTokenSource(press.Token, end);
                 if (!input.IsCancellationRequested)
-                    await LivePipeline.RunAsync("mic", options.Mic, 0, reply!, stop.Token, meter, false, input.Token, fault);
+                    await LivePipeline.RunAsync("mic", options.Mic, 0, reply!, stop.Token, meter, false, input.Token, fault, options.ShortPause);
             }
             catch (OperationCanceledException) when (press.IsCancellationRequested || end.IsCancellationRequested) { }
             finally
@@ -113,11 +113,11 @@ sealed class Conversation(ConversationOptions options, Action<Caption> caption, 
             status("ready");
             string kind = dialog ? "loopback" : options.Kind;
             var main = LivePipeline.RunAsync(kind, kind == "mic" ? options.Mic : options.Output,
-                0, primary, stop.Token, meter, false, end.Token, end.Cancel);
+                0, primary, stop.Token, meter, false, end.Token, end.Cancel, options.ShortPause);
             if (dialog)
             {
                 var response = options.Hold ? AnswerAsync(end.Token, end.Cancel)
-                    : LivePipeline.RunAsync("mic", options.Mic, 0, reply!, stop.Token, meter, false, end.Token, end.Cancel);
+                    : LivePipeline.RunAsync("mic", options.Mic, 0, reply!, stop.Token, meter, false, end.Token, end.Cancel, options.ShortPause);
                 await Task.WhenAny(main, response);
                 end.Cancel();
                 await Task.WhenAll(main, response);
