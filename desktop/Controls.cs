@@ -116,7 +116,12 @@ public partial class MainWindow
         Pause.Content = "Пауза";
         ShowState("Подготовка моделей…");
         string result = "Готово.";
-        try { await Task.Run(current.RunAsync); }
+        bool completed = false;
+        try
+        {
+            await Task.Run(current.RunAsync);
+            completed = true;
+        }
         catch (OperationCanceledException) when (stopping) { }
         catch (Exception ex)
         {
@@ -135,15 +140,16 @@ public partial class MainWindow
         Meter(new CaptureState("loopback", false, 0, 0));
         if (pausing && !stopping)
         {
+            last = null;
             Pause.Content = "Продолжить";
             Pause.IsEnabled = true;
             ShowState("Пауза. Оба устройства выключены.");
         }
-        else Finish(stopping ? "Остановлено." : result);
+        else Finish(stopping ? "Остановлено." : result, completed && !stopping && Mode.SelectedIndex == 3);
         if (closeRequested) Close();
     }
 
-    void Finish(string message)
+    void Finish(string message, bool keepCaption = false)
     {
         run?.Dispose();
         run = null;
@@ -153,6 +159,8 @@ public partial class MainWindow
             if (index >= 0) history[index] = row with { Line = row.Line with { Final = true } };
         }
         pending.Clear();
+        cleared.Clear();
+        if (!keepCaption) last = null;
         Start.IsEnabled = Inputs.IsEnabled = true;
         Pause.IsEnabled = Stop.IsEnabled = false;
         Pause.Content = "Пауза";
@@ -177,6 +185,7 @@ public partial class MainWindow
         if (run == null) return;
         if (!running) { Finish("Остановлено."); return; }
         stopping = true;
+        last = null;
         Stop.IsEnabled = Pause.IsEnabled = false;
         Talk.Visibility = Visibility.Collapsed;
         run.Stop();

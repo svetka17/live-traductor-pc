@@ -82,12 +82,21 @@ sealed class Overlay : Window
         result.Foreground = color switch { 1 => Brushes.Khaki, 2 => Brushes.Aquamarine, _ => Brushes.White };
     }
 
+    internal string DisplayText => original.Text + result.Text;
+
     public void Render(Caption? line, string state, bool mic)
     {
         var label = line?.Source switch { "mic" => "Я", "loopback" => "Собеседник", "replay" => "WAV", _ => "" };
         source.Text = (mic ? "● Микрофон включён   " : "") + label;
         source.Foreground = mic || line?.Source == "mic" ? Brushes.LightSalmon : Brushes.Aquamarine;
-        original.Text = line?.Translation == null ? "" : line.Original;
-        result.Text = line?.Translation ?? line?.Original ?? state;
+        bool translated = line?.Translation != null;
+        bool hidden = original.Visibility != Visibility.Visible;
+        original.Text = translated && !hidden ? line!.Original : "";
+        result.Text = line switch
+        {
+            null => state,
+            { Final: false } when hidden => "Перевожу…",
+            _ => line.Translation ?? line.Original
+        };
     }
 }

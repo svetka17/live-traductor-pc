@@ -20,6 +20,7 @@ public partial class MainWindow : Window
     readonly bool smoke = Environment.GetCommandLineArgs().Contains("--ui-smoke");
     readonly ObservableCollection<HistoryLine> history = [];
     readonly Dictionary<(int, long), HistoryLine> pending = [];
+    readonly HashSet<(int, long)> cleared = [];
     readonly Overlay overlay = new();
     Caption? last;
     bool initialized, following = true, hotkey, microphone, readingDevices;
@@ -134,23 +135,27 @@ public partial class MainWindow : Window
     {
         var profile = new[] { "Hy", "Opus", "Tiny" }[Profile.SelectedIndex];
         var folder = Path.Combine(AppContext.BaseDirectory, "models");
-        var files = new[] { "ggml-base.bin", "ggml-tiny.bin", "Hy-MT3-1.8B-Q4_K_M.gguf",
-            "opus/encoder_model_quantized.onnx", "opus/decoder_model_quantized.onnx", "opus/source.spm", "opus/vocab.json" };
-        var state = string.Join("\n", files.Select(f => (File.Exists(Path.Combine(folder, f)) ? "✓  " : "—  ") + f));
+        var state = string.Join("\n", ModelFiles.Names.Select(f =>
+            (ModelFiles.Problem(folder, f) == null ? "✓  " : "—  ") + f));
         var command = $@".\scripts\Get-Models.ps1 -AppDir . -Profile {profile}";
-        if (MessageBox.Show(this, $"Модели рядом с программой\n{state}\n\nДля загрузки откройте PowerShell в папке приложения и выполните\n{command}\n\nСкопировать команду? Загрузка не начнётся автоматически.",
+        if (MessageBox.Show(this, $"Модели рядом с программой (✓ — размер совпадает)\n{state}\n\nДля загрузки откройте PowerShell в папке приложения и выполните\n{command}\n\nСкопировать команду? Загрузка не начнётся автоматически.",
             "Локальные модели", MessageBoxButton.YesNo) == MessageBoxResult.Yes) Copy(command);
     }
 
     void ShowLine(Caption line)
     {
         var key = (generation, line.Id);
+        if (cleared.Contains(key))
+        {
+            if (line.Final) cleared.Remove(key);
+            return;
+        }
         var row = new HistoryLine(generation, line);
         if (pending.Remove(key, out var previous))
         {
             int index = history.IndexOf(previous);
             if (index >= 0) history[index] = row;
-            else return; // A user cleared this pending line.
+            else return;
         }
         else history.Add(row);
         if (!line.Final) pending[key] = row;
@@ -169,6 +174,8 @@ public partial class MainWindow : Window
     void LatestClick(object sender, RoutedEventArgs e) { following = true; Log.ScrollToEnd(); }
     void ClearClick(object sender, RoutedEventArgs e)
     {
+        cleared.UnionWith(pending.Keys);
+        pending.Clear();
         history.Clear();
         following = true;
         last = null;
@@ -226,7 +233,11 @@ public partial class MainWindow : Window
             if (!overlay.IsVisible) overlay.Show();
             UpdateOverlay();
         }
-        else overlay.Hide();
+        else
+        {
+            overlay.Render(null, "", false);
+            overlay.Hide();
+        }
     }
 
     void UpdateOverlay()
@@ -262,6 +273,14 @@ public partial class MainWindow : Window
     {
         ShowOverlay.IsChecked = true;
         var test = new Caption("loopback", 1, DateTime.Now, "Gracias", null, false, 0);
+        ShowOriginal.IsChecked = false;
+        ShowLine(test);
+        if (overlay.DisplayText.Contains(test.Original)) throw new InvalidOperationException();
+        ClearClick(this, new RoutedEventArgs());
+        ShowLine(test with { Translation = "Спасибо", Final = true });
+        if (history.Count != 0 || pending.Count != 0 || last != null || overlay.DisplayText.Contains("Спасибо"))
+            throw new InvalidOperationException();
+        ShowOriginal.IsChecked = true;
         ShowLine(test);
         ShowLine(test with { Translation = "Спасибо", Final = true });
         UpdateLayout();

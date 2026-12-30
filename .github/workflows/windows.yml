@@ -26,13 +26,16 @@ jobs:
       - name: Open WPF windows and verify a single history update without audio hardware
         shell: pwsh
         run: |
-          dotnet publish desktop/LiveTraductor.csproj -c Release -r win-x64 --self-contained true -o 'artifacts/Панель WPF'
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/Publish-Test.ps1 -Desktop
+          $zip = Get-Item 'artifacts/LiveTraductor-GUI-*.zip'
+          [IO.Compression.ZipFile]::ExtractToDirectory($zip.FullName, 'artifacts/Панель WPF')
           $process = Start-Process -FilePath 'artifacts/Панель WPF/LiveTraductor.exe' -ArgumentList '--ui-smoke' -PassThru
           if (!$process.WaitForExit(60000)) { throw 'GUI did not close' }
           if ($process.ExitCode) { throw 'GUI smoke test failed' }
       - name: Check speech boundaries and bounded queue
         run: dotnet run --project qa/Audio -c Release
+      - name: Check dialog lifecycle with controlled inputs
+        run: dotnet run --project qa/Lifecycle -c Release
       - name: Publish and test without weights
         shell: pwsh
         run: |
@@ -43,7 +46,12 @@ jobs:
         id: prepare
         shell: pwsh
         run: |
-          ./scripts/Get-Models.ps1 -AppDir 'artifacts/Проверка пути' -Profile All
+          Push-Location 'artifacts/Панель WPF'
+          try {
+            ./scripts/Get-Models.ps1 -AppDir . -Profile Hy
+            ./scripts/Get-Models.ps1 -AppDir . -Profile Tiny
+          } finally { Pop-Location }
+          Copy-Item -LiteralPath 'artifacts/Панель WPF/models' -Destination 'artifacts/Проверка пути/models' -Recurse
           python -m pip install espeakng-loader==0.2.4 imageio-ffmpeg==0.6.0
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python qa/synthesize.py artifacts/prueba.wav
@@ -64,7 +72,15 @@ jobs:
         if: "!cancelled() && steps.prepare.outcome == 'success'"
         shell: pwsh
         run: |
-          Copy-Item -LiteralPath 'artifacts/Проверка пути/models' -Destination 'artifacts/Панель WPF/models' -Recurse
           $process = Start-Process -FilePath 'artifacts/Панель WPF/LiveTraductor.exe' -ArgumentList '--ui-smoke artifacts/greeting.wav' -PassThru
           if (!$process.WaitForExit(300000)) { throw 'GUI WAV test timed out' }
           if ($process.ExitCode) { throw 'GUI WAV check failed' }
+
+      - name: Verify cancellation, resource cleanup and managed network isolation
+        if: "!cancelled() && steps.prepare.outcome == 'success'"
+        shell: pwsh
+        run: |
+          dotnet publish qa/Conversation -c Release -r win-x64 --self-contained true -o 'artifacts/Повтор'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Move-Item -LiteralPath 'artifacts/Проверка пути/models' -Destination 'artifacts/Повтор/models'
+          & './artifacts/Повтор/Conversation.exe' artifacts/greeting.wav
