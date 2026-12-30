@@ -1,6 +1,73 @@
 # Модели и зависимости
 
-Имена и ссылки на конкретные ревизии с SHA-256 находятся в [скрипте загрузки](../scripts/Get-Models.ps1). Обе модели получены по HTTPS анонимно, хеши совпали с LFS. Для ручной проверки выполните `Get-FileHash .\models\* -Algorithm SHA256` из каталога приложения.
+## Установка без скрипта
+
+Если PowerShell блокирует `Get-Models.ps1`, скачайте файлы через браузер. Все ссылки ниже ведут на закреплённые версии данных на Hugging Face. Запускать скрипт, менять политику Windows или входить в аккаунт не требуется.
+
+### Base + OPUS для EN → RU
+
+1. Откройте папку с `LiveTraductor.exe`. Проверьте, есть ли в ней `models/ggml-base.bin`. Если Base + Hy уже работает, эту модель можно использовать повторно. Если файла нет, скачайте его из [таблицы общих файлов](#общие-файлы).
+2. Внутри `models` создайте папку `opus-en`. Скачайте **четыре** файла из таблицы ниже (всего около 114 МБ). Если браузер открыл текст, используйте «Сохранить ссылку как…». Сохраните исходные имена без добавления `.txt` или `(1)`. В адресах двух файлов есть `onnx/`, но локально все четыре лежат непосредственно в `models/opus-en`.
+3. [Сверьте SHA-256](#проверка-файлов) каждого файла, включая Whisper. Затем в приложении выберите «Английский» → «Русский», «Base + OPUS» и нажмите «Старт». Для Tiny + OPUS вместо Base нужен `models/ggml-tiny.bin`. Четыре файла перевода остаются теми же.
+
+| Сохранить рядом с EXE по указанному пути | SHA-256 |
+|---|---|
+| [`models/opus-en/source.spm`](https://huggingface.co/Xenova/opus-mt-en-ru/resolve/e050376e960175e8ddc5cff85025dc8436cddd68/source.spm) | `16bebef1389a0b8ab452772c4e35b9e605e5713f8ac7baa71ca701394eaa086d` |
+| [`models/opus-en/vocab.json`](https://huggingface.co/Xenova/opus-mt-en-ru/resolve/e050376e960175e8ddc5cff85025dc8436cddd68/vocab.json) | `5cf0d95d930d8d3e783c9e2f46a72f08b43a18060dab4ddefbcb66a733efedcb` |
+| [`models/opus-en/encoder_model_quantized.onnx`](https://huggingface.co/Xenova/opus-mt-en-ru/resolve/e050376e960175e8ddc5cff85025dc8436cddd68/onnx/encoder_model_quantized.onnx) | `97f28d8295d231b7da721ded06fa8c034787df2122cd8f85b904abdc4d15bd53` |
+| [`models/opus-en/decoder_model_quantized.onnx`](https://huggingface.co/Xenova/opus-mt-en-ru/resolve/e050376e960175e8ddc5cff85025dc8436cddd68/onnx/decoder_model_quantized.onnx) | `7e4e602c31130176b086cd4bf31d6d08d44a6a367617e910870e0ea3e5408574` |
+
+### Проверка файлов
+
+В Проводнике откройте папку с EXE, введите `cmd` в адресную строку и нажмите Enter. Для каждого файла выполните команду со своим путём из таблицы. Пример проверки набора Base + OPUS для EN → RU встроенной утилитой Windows.
+
+```cmd
+certutil -hashfile "models\ggml-base.bin" SHA256
+certutil -hashfile "models\opus-en\source.spm" SHA256
+certutil -hashfile "models\opus-en\vocab.json" SHA256
+certutil -hashfile "models\opus-en\encoder_model_quantized.onnx" SHA256
+certutil -hashfile "models\opus-en\decoder_model_quantized.onnx" SHA256
+```
+
+Сравните все 64 символа каждой суммы, регистр букв не важен. При несовпадении не используйте файл. Сохраните его отдельно и повторите загрузку по ссылке. Окно «Модели» проверяет только размер. Если загрузка ограничена правилами организации, обратитесь к администратору.
+
+### Профили
+
+Пути отсчитываются от папки с EXE. Нужна одна строка таблицы. Для полностью автономной установки можно перенести готовую проверенную папку `models` с другого компьютера.
+
+| Профиль | Распознавание в `models/` | Перевод |
+|---|---|---|
+| `OpusEn` | `ggml-base.bin` | все 4 файла `models/opus-en/` |
+| `TinyEn` | `ggml-tiny.bin` | все 4 файла `models/opus-en/` |
+| `Opus` | `ggml-base.bin` | все 4 файла `models/opus/` |
+| `Tiny` | `ggml-tiny.bin` | все 4 файла `models/opus/` |
+| `Hy` | `ggml-base.bin` | `models/Hy-MT3-1.8B-Q4_K_M.gguf` |
+| `BaseAsr` | `ggml-base.bin` | без перевода |
+| `TinyAsr` | `ggml-tiny.bin` | без перевода |
+| `All` | оба файла Whisper | Hy и обе папки OPUS, всего 11 файлов вместе с Whisper |
+
+### Общие файлы
+
+| Сохранить рядом с EXE по указанному пути | SHA-256 |
+|---|---|
+| [`models/Hy-MT3-1.8B-Q4_K_M.gguf`](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/02969629feae5b30a9c084179517a5de188f8862/Hy-MT3-1.8B-Q4_K_M.gguf) | `bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942` |
+| [`models/ggml-base.bin`](https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin) | `60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe` |
+| [`models/ggml-tiny.bin`](https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.bin) | `be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21` |
+
+### Перевод ES → RU
+
+Имена совпадают с английским набором. У испанского набора своя папка `models/opus` и другие контрольные суммы.
+
+| Сохранить рядом с EXE по указанному пути | SHA-256 |
+|---|---|
+| [`models/opus/source.spm`](https://huggingface.co/Xenova/opus-mt-es-ru/resolve/268ccd60bde3cabde17068d482ca6930512f1a85/source.spm) | `b309d8a58c506172b66c39fdd552a89792f3fb256f09e0e9a3dbfc0faefa636f` |
+| [`models/opus/vocab.json`](https://huggingface.co/Xenova/opus-mt-es-ru/resolve/268ccd60bde3cabde17068d482ca6930512f1a85/vocab.json) | `d81cea81bca9898107f3eb07dfaed23252d4f922dec7552af7039a821a756db1` |
+| [`models/opus/encoder_model_quantized.onnx`](https://huggingface.co/Xenova/opus-mt-es-ru/resolve/268ccd60bde3cabde17068d482ca6930512f1a85/onnx/encoder_model_quantized.onnx) | `04702c95f2380c074b9458735fffe44b095ef1a7632f0e13a7f7c7440d995241` |
+| [`models/opus/decoder_model_quantized.onnx`](https://huggingface.co/Xenova/opus-mt-es-ru/resolve/268ccd60bde3cabde17068d482ca6930512f1a85/onnx/decoder_model_quantized.onnx) | `648cc96da4127a7ad9623e0d7f6da5c103a4438c64c697cb4fe9ff76148f7819` |
+
+## Лицензии и зависимости
+
+Имена, ссылки на конкретные ревизии и SHA-256 также закреплены в [загрузчике](../scripts/Get-Models.ps1).
 
 | Компонент | Назначение | Условия |
 |---|---|---|
