@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['src/**', 'scripts/**', 'qa/**', '.github/workflows/windows.yml']
+    paths: ['src/**', 'desktop/**', 'scripts/**', 'qa/**', '.github/workflows/windows.yml']
 permissions:
   contents: read
 jobs:
@@ -23,6 +23,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Open WPF windows and verify a single history update without audio hardware
+        shell: pwsh
+        run: |
+          dotnet publish desktop/LiveTraductor.csproj -c Release -r win-x64 --self-contained true -o 'artifacts/Панель WPF'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $process = Start-Process -FilePath 'artifacts/Панель WPF/LiveTraductor.exe' -ArgumentList '--ui-smoke' -PassThru
+          if (!$process.WaitForExit(60000)) { throw 'GUI did not close' }
+          if ($process.ExitCode) { throw 'GUI smoke test failed' }
       - name: Check speech boundaries and bounded queue
         run: dotnet run --project qa/Audio -c Release
       - name: Publish and test without weights
@@ -49,3 +57,11 @@ jobs:
         shell: pwsh
         run: |
           python qa/session.py 'artifacts/Проверка пути/LiveTraductor.exe' artifacts/greeting.wav
+
+      - name: Verify the GUI against a synthetic WAV using local models
+        shell: pwsh
+        run: |
+          Copy-Item -LiteralPath 'artifacts/Проверка пути/models' -Destination 'artifacts/Панель WPF/models' -Recurse
+          $process = Start-Process -FilePath 'artifacts/Панель WPF/LiveTraductor.exe' -ArgumentList '--ui-smoke artifacts/greeting.wav' -PassThru
+          if (!$process.WaitForExit(300000)) { throw 'GUI WAV test timed out' }
+          if ($process.ExitCode) { throw 'GUI WAV check failed' }

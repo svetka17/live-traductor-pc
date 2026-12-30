@@ -1,12 +1,14 @@
-param([string]$OutDir = (Join-Path $PSScriptRoot '../artifacts'))
+param([string]$OutDir = (Join-Path $PSScriptRoot '../artifacts'), [switch]$Desktop)
+$project = if ($Desktop) { 'desktop' } else { 'src' }
+$edition = if ($Desktop) { 'GUI' } else { 'CLI' }
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$name = 'LiveTraductor-test-win-x64-' + [guid]::NewGuid().ToString('N').Substring(0,8)
+$name = "LiveTraductor-$edition-test-win-x64-" + [guid]::NewGuid().ToString('N').Substring(0,8)
 $out = [IO.Directory]::CreateDirectory($OutDir).FullName
 $app = Join-Path $out $name
 $zip = "$app.zip"
 if ((Test-Path -LiteralPath $app) -or (Test-Path -LiteralPath $zip)) { throw 'Output exists' }
-dotnet publish (Join-Path $root 'src/LiveTraductor.csproj') -c Release -r win-x64 --self-contained true -p:DebugType=None -o $app
+dotnet publish (Join-Path $root "$project/LiveTraductor.csproj") -c Release -r win-x64 --self-contained true -p:DebugType=None -o $app
 if ($LASTEXITCODE) { throw 'Publish failed' }
 foreach ($file in 'LiveTraductor.exe','coreclr.dll','NAudio.Wasapi.dll','runtimes/win-x64/whisper.dll','runtimes/win-x64/native/avx2/llama.dll','runtimes/win-x64/native/vulkan/ggml-vulkan.dll') {
     if (!(Test-Path -LiteralPath (Join-Path $app $file))) { throw "Missing $file" }
@@ -16,13 +18,23 @@ foreach ($file in 'LiveTraductor.exe','coreclr.dll','NAudio.Wasapi.dll','runtime
 foreach ($file in 'README.md','docs/plan.md','docs/models.md','docs/measurements.md','scripts/Get-Models.ps1') {
     Copy-Item -LiteralPath (Join-Path $root $file) -Destination (Join-Path $app $file)
 }
+[void][IO.Directory]::CreateDirectory((Join-Path $app 'desktop'))
+Copy-Item -LiteralPath (Join-Path $root 'desktop/README.md') -Destination (Join-Path $app 'desktop/README.md')
+if ($Desktop -and !(Test-Path -LiteralPath (Join-Path $app 'PresentationFramework.dll'))) {
+    throw 'Missing Windows Desktop runtime'
+}
 $notices = Join-Path $app 'notices'
 # Copy available notices from the exact NuGet restore, never the source tree or local caches.
-$assets = Get-Content -Raw -LiteralPath (Join-Path $root 'src/obj/project.assets.json') | ConvertFrom-Json
+$assets = Get-Content -Raw -LiteralPath (Join-Path $root "$project/obj/project.assets.json") | ConvertFrom-Json
 $runtimeConfig = Get-Content -Raw -LiteralPath (Join-Path $app 'LiveTraductor.runtimeconfig.json') | ConvertFrom-Json
 $version = ($runtimeConfig.runtimeOptions.includedFrameworks | Where-Object name -eq 'Microsoft.NETCore.App').version
 $runtime = [pscustomobject]@{ type='package'; path="microsoft.netcore.app.runtime.win-x64/$version" }
-foreach ($package in @($assets.libraries.PSObject.Properties.Value) + @($runtime)) {
+$packages = @($assets.libraries.PSObject.Properties.Value) + @($runtime)
+if ($Desktop) {
+    $desktopVersion = ($runtimeConfig.runtimeOptions.includedFrameworks | Where-Object name -eq 'Microsoft.WindowsDesktop.App').version
+    $packages += [pscustomobject]@{ type='package'; path="microsoft.windowsdesktop.app.runtime.win-x64/$desktopVersion" }
+}
+foreach ($package in $packages) {
     if ($package.type -ne 'package') { continue }
     foreach ($cache in $assets.packageFolders.PSObject.Properties.Name) {
         $path = Join-Path $cache $package.path
