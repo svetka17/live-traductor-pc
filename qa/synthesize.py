@@ -23,7 +23,11 @@ def collect(data, count, events):
 
 engine.espeak_SetSynthCallback(collect)
 phrase = "Buenos días. La reunión empieza a las diez"
-text = (phrase + ("." if "--short" in sys.argv else " de la mañana.")).encode()
+if "--greeting" in sys.argv:
+    phrase = "Buenos días. Muchas gracias por la invitación"
+elif "--short" not in sys.argv:
+    phrase += " de la mañana"
+text = (phrase + ".").encode()
 if engine.espeak_Synth(text, len(text) + 1, 0, 1, 0, 1, None, None):
     raise RuntimeError("Synthesis failed")
 engine.espeak_Terminate()

@@ -56,3 +56,8 @@ if len(sys.argv) > 2:
     assert "reunión" in both.lower() and any("а" <= c <= "я" for c in both.lower())
     if not ("десять" in both.lower() or "10" in both):
         print("QUALITY WARNING: check the time in the WAV translation")
+
+if len(sys.argv) > 3:
+    greeting = run("--wav", Path(sys.argv[3]).resolve(strict=True))
+    print(greeting)
+    assert "gracias" in greeting.lower() and "спасибо" in greeting.lower()
