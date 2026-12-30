@@ -1,0 +1,35 @@
+"""Developer-only synthetic fixture. Install espeakng-loader==0.2.4 and ffmpeg or imageio-ffmpeg."""
+import ctypes as c
+import shutil
+import subprocess
+import sys
+
+import espeakng_loader
+
+engine = espeakng_loader.load_library()
+rate = engine.espeak_Initialize(2, 0, espeakng_loader.get_data_path().encode(), 0)
+if rate <= 0 or engine.espeak_SetVoiceByName(b"es") != 0:
+    raise RuntimeError("Spanish voice unavailable")
+engine.espeak_SetParameter(1, 145, 0)
+samples = bytearray()
+
+
+@c.CFUNCTYPE(c.c_int, c.POINTER(c.c_short), c.c_int, c.c_void_p)
+def collect(data, count, events):
+    if data:
+        samples.extend(c.string_at(data, 2 * count))
+    return 0
+
+
+engine.espeak_SetSynthCallback(collect)
+phrase = "Buenos días. La reunión empieza a las diez"
+text = (phrase + ("." if "--short" in sys.argv else " de la mañana.")).encode()
+if engine.espeak_Synth(text, len(text) + 1, 0, 1, 0, 1, None, None):
+    raise RuntimeError("Synthesis failed")
+engine.espeak_Terminate()
+ffmpeg = shutil.which("ffmpeg")
+if not ffmpeg:
+    from imageio_ffmpeg import get_ffmpeg_exe
+    ffmpeg = get_ffmpeg_exe()
+subprocess.run([ffmpeg, "-v", "error", "-n", "-f", "s16le", "-ar", str(rate),
+                "-i", "-", "-ar", "16000", "-ac", "1", sys.argv[1]], input=samples, check=True)

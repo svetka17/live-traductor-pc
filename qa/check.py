@@ -1,0 +1,58 @@
+"""Exercise the published executable with synthetic data only. No test framework required."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import wave
+
+exe = Path(sys.argv[1]).resolve(strict=True)
+
+
+def run(*args, expected=0, stdin=None):
+    result = subprocess.run([exe, *args], input=stdin, text=True, encoding="utf-8",
+                            capture_output=True, timeout=600)
+    print(args[:1], result.returncode, result.stderr.strip())
+    assert result.returncode == expected
+    assert "Buenos" not in result.stderr and "Добро" not in result.stderr
+    return result.stdout.strip()
+
+
+def write_wave(file, rate, samples):
+    with wave.open(str(file), "wb") as stream:
+        stream.setparams((1, 2, rate, 0, "NONE", ""))
+        stream.writeframes(samples)
+
+
+assert "--wav" in run("--help")
+assert not run("--text", " ", expected=2)
+assert not run("--text", "Buenos", "--repeat", "0", expected=2)
+assert not run("--wav", "nonexistent-file.wav", expected=1)
+with tempfile.TemporaryDirectory() as folder:
+    file = Path(folder) / "Тест тишины.wav"
+    write_wave(file, 16000, bytes(32000))
+    assert not run("--wav", file)
+    write_wave(file, 8000, bytes(16000))
+    assert not run("--wav", file, expected=2)
+    write_wave(file, 16000, bytes(960002))
+    assert not run("--wav", file, expected=2)
+    file.write_bytes(file.read_bytes()[:64])
+    assert not run("--wav", file, expected=2)
+    if not (exe.parent / "models").exists():
+        assert not run("--text", "Buenos días", expected=2)
+        write_wave(file, 16000, b"\x00\x40" * 16000)
+        assert not run("--wav", file, expected=2)
+
+if len(sys.argv) > 2:
+    fixture = Path(sys.argv[2]).resolve(strict=True)
+    text = run(stdin="Buenos días. La reunión empieza a las diez.\n")
+    print(text)
+    assert "RU  " in text and ("десять" in text.lower() or "10" in text)
+    only = run("--wav", fixture, "--transcribe")
+    print(only)
+    assert only.startswith("ES  ") and "RU  " not in only
+    both = run("--wav", fixture, "--repeat", "2")
+    print(both)
+    assert both.count("ES  ") == both.count("RU  ") == 2
+    assert "reunión" in both.lower() and any("а" <= c <= "я" for c in both.lower())
+    if not ("десять" in both.lower() or "10" in both):
+        print("QUALITY WARNING: check the time in the WAV translation")
