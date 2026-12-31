@@ -10,6 +10,7 @@
   <Import Project="../src/Engines.props" />
   <ItemGroup>
     <Using Include="System.IO" />
+    <EmbeddedResource Include="models.txt" LogicalName="PinnedModels" />
     <Compile Include="../src/*.cs" Exclude="../src/Program.cs" Link="Core/%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

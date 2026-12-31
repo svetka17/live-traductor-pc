@@ -1,4 +1,4 @@
-// Fast preflight for pinned files. SHA-256 is verified separately by Get-Models.ps1.
+// Fast preflight for pinned files. The installer verifies SHA-256 separately.
 static class ModelFiles
 {
     public const string Base = "ggml-base.bin", Tiny = "ggml-tiny.bin", Hy = "Hy-MT3-1.8B-Q4_K_M.gguf";
@@ -20,6 +20,7 @@ static class ModelFiles
         ["opus-en/decoder_model_quantized.onnx"] = 58560874
     };
 
+    public static long Size(string name) => Sizes[name];
     public static IEnumerable<string> Names => Sizes.Keys;
     public static string? Problem(string root, string name)
     {
@@ -32,19 +33,21 @@ static class ModelFiles
 
     public static string OpusFolder(string from) => from == "en" ? "opus-en" : "opus";
 
-    public static void Check(string root, string profile, bool audio, bool translate, string from)
+    public static IEnumerable<string> Required(string profile, bool audio, bool translate, string from)
     {
-        void Require(string name)
-        {
-            if (Problem(root, name) is string error) throw new InvalidDataException(error);
-        }
-
-        if (audio) Require(SpeechModel(profile));
-        if (!translate) return;
+        if (audio) yield return SpeechModel(profile);
+        if (!translate) yield break;
         if (IsOpus(profile))
         {
-            foreach (var name in Names.Where(s => s.StartsWith(OpusFolder(from) + "/", StringComparison.Ordinal))) Require(name);
+            foreach (var name in Names.Where(s => s.StartsWith(OpusFolder(from) + "/", StringComparison.Ordinal)))
+                yield return name;
         }
-        else Require(Hy);
+        else yield return Hy;
+    }
+
+    public static void Check(string root, string profile, bool audio, bool translate, string from)
+    {
+        foreach (string name in Required(profile, audio, translate, from))
+            if (Problem(root, name) is string error) throw new InvalidDataException(error);
     }
 }
