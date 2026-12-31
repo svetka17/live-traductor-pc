@@ -52,6 +52,10 @@ jobs:
             ./scripts/Get-Models.ps1 -AppDir . -Profile Tiny
             ./scripts/Get-Models.ps1 -AppDir . -Profile OpusEn
             ./scripts/Get-Models.ps1 -AppDir . -Profile TinyEn
+            ./scripts/Get-Models.ps1 -AppDir . -Profile EnglishTiny
+            dotnet run --project ../../qa/Installer -c Release -- --fetch models
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            ./scripts/Get-Models.ps1 -AppDir . -Profile EnglishBase
           } finally { Pop-Location }
           Copy-Item -LiteralPath 'artifacts/Панель WPF/models' -Destination 'artifacts/Проверка пути/models' -Recurse
           python -m pip install espeakng-loader==0.2.4 imageio-ffmpeg==0.6.0
@@ -104,6 +108,14 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           'Thank you.' | & './artifacts/Проверка пути/LiveTraductor.exe' --vulkan --pair en-ru --session
 
+      - name: Measure paced speech and request Vulkan ASR independently of OPUS
+        if: "!cancelled() && steps.prepare.outcome == 'success'"
+        shell: pwsh
+        run: |
+          $exe = './artifacts/Проверка пути/LiveTraductor.exe'
+          & $exe --asr-gpu --base-en --pair en-ru --replay artifacts/english.wav
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -u qa/continuous.py artifacts/stream.wav $exe
       - name: Verify cancellation, resource cleanup and managed network isolation
         if: "!cancelled() && steps.prepare.outcome == 'success'"
         shell: pwsh

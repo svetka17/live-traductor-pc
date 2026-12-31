@@ -62,6 +62,11 @@ for profile,flags in [('--opus',[]),('--opus',['--quiet']),('--base-en',['--quie
     work=sum(
         map(int,re.findall(r'\b(?:asr_ms|mt_ms)=(\d+)',p.stderr)))
     assert latency and 'dropped=0 ' in p.stderr and len(latency)>=3
+    assert "do not delete" not in p.stderr.lower()
+    ru=" ".join(x[4:] for x in p.stdout.splitlines() if x.startswith("RU  "))
+    if profile=="--opus" and flags:
+        assert "not" in tokens(text) and len(ref)-s-l >= 39
+    print("MT digits",re.findall(r"\b[0-9]+\b",ru),"negative","не" in ru.lower().split())
     print('QA',profile,flags,'WER',round(d/len(ref),3),'S/D/I',s,l,r,'retained',len(ref)-s-l,
           'numbers',sum(x in tokens(text) for x in ['seven','seventeen']),'negation','not' in tokens(text),
           'RTF',round(work/1000/seconds,3),'median_ms',statistics.median(latency),'max_ms',max(latency),flush=True)

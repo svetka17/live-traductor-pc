@@ -11,7 +11,7 @@
   </Grid.RowDefinitions>
   <Border Background="#11243B" Padding="18,12" Grid.Row="0">
    <DockPanel>
-    <Button DockPanel.Dock="Right" Content="Модели" Click="ModelsClick" Background="#284464" Foreground="White"/>
+    <Button DockPanel.Dock="Right" x:Name="Models" Content="Модели" Click="ModelsClick" Background="#284464" Foreground="White"/>
     <ToggleButton DockPanel.Dock="Right" x:Name="Pin" Margin="0,0,8,0" Width="38" Focusable="False"
         ToolTip="Закрепить главное окно поверх других окон. Повторное нажатие снимает закрепление. Субтитры управляются отдельно."
         AutomationProperties.Name="Главное окно поверх других" Checked="PinChanged" Unchecked="PinChanged">
@@ -37,7 +37,7 @@
   </Border>
   <Border Grid.Row="1" Background="White" Padding="16,9,16,10">
    <StackPanel>
-    <Expander Header="Источник и языки" IsExpanded="True" x:Name="Options">
+    <Expander Header="Источник и языки" IsExpanded="True" x:Name="Options" ToolTip="Для смены источника, языка, моделей и режима нажмите «Стоп». Это создаст новый сеанс.">
      <ScrollViewer MaxHeight="340" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
       <StackPanel x:Name="Inputs" Margin="0,6,0,4">
        <Grid>
@@ -68,6 +68,8 @@
         <ComboBoxItem>Base + Hy-MT3 · все пары</ComboBoxItem>
         <ComboBoxItem>Base + OPUS · ES/EN → RU</ComboBoxItem>
         <ComboBoxItem>Tiny + OPUS · быстрее, возможны ошибки</ComboBoxItem>
+        <ComboBoxItem>Base.en + OPUS · только EN → RU</ComboBoxItem>
+        <ComboBoxItem>Tiny.en + OPUS · только EN → RU</ComboBoxItem>
        </ComboBox>
        <ComboBox x:Name="AsrProfile" SelectedIndex="0" Visibility="Collapsed" AutomationProperties.Name="Распознавание">
         <ComboBoxItem>Whisper Base</ComboBoxItem>
@@ -79,16 +81,20 @@
         <ComboBoxItem>Авто · Vulkan при наличии, иначе CPU</ComboBoxItem>
         <ComboBoxItem>GPU · пробовать Vulkan0, иначе CPU</ComboBoxItem>
        </ComboBox>
-       <CheckBox x:Name="ShortPause" Content="Короткая пауза · 320 вместо 440 мс" Margin="0,6,0,0"
-          ToolTip="Завершать фразу раньше. Возможны разрывы на паузах внутри предложения. На WAV не влияет."/>
+       <CheckBox x:Name="SpeechGpu" Content="Распознавание на GPU · Vulkan" Margin="0,6,0,0"
+          ToolTip="Экспериментально, в том числе с OPUS. При ошибке распознавание повторится на CPU. Для перевода OPUS используется процессор."/>
+       <CheckBox x:Name="Sensitive" Content="Улавливать тихую речь" Margin="0,6,0,0"
+          ToolTip="Снижает порог громкости и усиливает тихие фрагменты. Шумы тоже могут попасть в распознавание."/>
       </StackPanel>
      </ScrollViewer>
     </Expander>
+    <CheckBox x:Name="ShortPause" Content="Завершать фразу через 320 мс тишины вместо 440" Margin="0,6,0,0"
+          Checked="PauseLengthChanged" Unchecked="PauseLengthChanged"
+          ToolTip="Со следующей фразы. Перевод начнётся раньше, но пауза внутри предложения может разделить его на части."/>
     <Grid Margin="0,9,0,8">
-     <Grid.ColumnDefinitions><ColumnDefinition Width="1.25*"/><ColumnDefinition Width="1.1*"/><ColumnDefinition/></Grid.ColumnDefinitions>
+     <Grid.ColumnDefinitions><ColumnDefinition Width="1.6*"/><ColumnDefinition/></Grid.ColumnDefinitions>
      <Button x:Name="Start" Content="▶  Старт" Background="#1362CA" Foreground="White" Click="StartClick"/>
-     <Button x:Name="Pause" Grid.Column="1" Margin="7,0" Content="Пауза" IsEnabled="False" Click="PauseClick"/>
-     <Button x:Name="Stop" Grid.Column="2" Content="Стоп" IsEnabled="False" Click="StopClick"/>
+     <Button x:Name="Stop" Grid.Column="1" Margin="7,0,0,0" Content="Стоп" IsEnabled="False" Click="StopClick"/>
     </Grid>
     <Button x:Name="Talk" Content="Удерживайте, чтобы ответить" Visibility="Collapsed" Foreground="White" Background="#A83F58"
       PreviewMouseLeftButtonDown="TalkDown" PreviewMouseLeftButtonUp="TalkUp" LostMouseCapture="TalkLost" Margin="0,0,0,8"/>
@@ -103,6 +109,7 @@
       <ProgressBar x:Name="MicMeter" Height="5" Margin="0,4,0,0" Foreground="#C24153"/>
      </StackPanel>
     </Grid>
+    <TextBlock x:Name="FlowInfo" FontSize="12" TextWrapping="Wrap" ToolTipService.ShowDuration="30000"/>
     <TextBlock x:Name="Status" TextWrapping="Wrap" Margin="0,7,0,0" FontSize="13" Foreground="{StaticResource Muted}"/>
    </StackPanel>
   </Border>

@@ -34,7 +34,8 @@ public partial class MainWindow
             MessageBox.Show(this, "После прогрева микрофон будет включён постоянно до паузы или остановки. Микрофон звонка управляется отдельно. Продолжить?",
                 "Включение микрофона", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
             return null;
-        return new ConversationOptions(kind, output, mic, profile, pair, transcribe, hold, ShortPause.IsChecked == true);
+        return new ConversationOptions(kind, output, mic, profile, pair, transcribe, hold, ShortPause.IsChecked == true,
+            SpeechGpu.IsChecked == true, Sensitive.IsChecked == true);
     }
 
     void ShowState(string message)
@@ -65,10 +66,36 @@ public partial class MainWindow
         UpdateOverlay();
     }
 
+    readonly Dictionary<string, Health> flows = [];
+    void ShowHealth(Health h)
+    {
+        flows[h.Kind] = h;
+        FlowInfo.Foreground = flows.Values.Any(x => x.Discontinuities + x.Gate.Dropped + x.Gate.Short +
+            x.Empty + x.Failures + x.Cancelled + x.Gate.Forced > 0 || x.QueueMs > 1000)
+            ? Brushes.Firebrick : (Brush)FindResource("Muted");
+        FlowInfo.Text = string.Join("\n", flows.Values.Select(x =>
+            $"{(x.Kind == "mic" ? "Микрофон" : x.Kind == "loopback" ? "Выход" : "WAV")} · {x.Backend} · очередь {x.Gate.Pending} ({x.QueueMs} мс)" +
+            $" · готово {x.Done} · сброс {x.Gate.Dropped}" +
+            (x.Discontinuities > 0 ? $" · разрывы {x.Discontinuities}" : "") +
+            (x.Gate.Short > 0 ? $" · короткие {x.Gate.Short}" : "") +
+            (x.Gate.Forced > 0 ? $" · разрезы {x.Gate.Forced}" : "") +
+            (x.Empty > 0 ? $" · без текста {x.Empty}" : "") +
+            (x.Failures > 0 ? $" · без перевода {x.Failures}" : "") +
+            (x.Cancelled > 0 ? $" · отменены {x.Cancelled}" : "")));
+        FlowInfo.ToolTip = "С начала захвата или возобновления. В скобках ожидание последней реплики.\n" +
+            "Разрыв пакетов не обязательно означает пропуск слов.\n" +
+            string.Join("\n", flows.Values.Select(x =>
+                $"Звук {x.Gate.Received/16000.0:F1} с · слабый сигнал {x.Gate.Weak/16000.0:F1} с · вне фраз {x.Gate.Outside/16000.0:F1} с\n" +
+                $"В очередь {x.Gate.Accepted/16000.0:F1} с · сброшено {x.Gate.DroppedSamples/16000.0:F1} с · короткие {x.Gate.ShortSamples/16000.0:F1} с"));
+    }
+
+    void PauseLengthChanged(object sender, RoutedEventArgs e) => run?.SetShortPause(ShortPause.IsChecked == true);
+
     void Ready(string backend)
     {
         if (stopping || pausing) return;
-        Pause.IsEnabled = Mode.SelectedIndex != 3;
+        Start.IsEnabled = Mode.SelectedIndex != 3;
+        if (Start.IsEnabled) Start.Content = "Ⅱ  Пауза";
         bool ptt = Mode.SelectedIndex == 2 && PushToTalk.IsChecked == true;
         Talk.Visibility = ptt ? Visibility.Visible : Visibility.Collapsed;
         ShowState(backend + " · " + (Mode.SelectedIndex switch
@@ -82,7 +109,8 @@ public partial class MainWindow
 
     async void StartClick(object sender, RoutedEventArgs e)
     {
-        if (running || readingDevices || run != null) return;
+        if (run != null) { PauseClick(sender, e); return; }
+        if (running || readingDevices) return;
         ConversationOptions? options;
         try { options = SelectOptions(); }
         catch (InvalidDataException ex) { ShowState(ex.Message); return; }
@@ -99,8 +127,14 @@ public partial class MainWindow
         });
         run = new Conversation(options,
             line => Ui(() => { if (!stopping) ShowLine(line, id); }),
-            state => Ui(() => Meter(state)), backend => Ui(() => Ready(backend)));
-        Inputs.IsEnabled = false;
+            state => Ui(() => Meter(state)), backend => Ui(() => Ready(backend)))
+        {
+            Report = h => Ui(() => ShowHealth(h))
+        };
+        Inputs.IsEnabled = Models.IsEnabled = false;
+        FlowInfo.Text = "";
+        flows.Clear();
+        outputMissed = micMissed = 0;
         Start.IsEnabled = false;
         Options.IsExpanded = false;
         last = null;
@@ -112,8 +146,8 @@ public partial class MainWindow
         var current = run!;
         pausing = stopping = false;
         running = Stop.IsEnabled = true;
-        Pause.IsEnabled = false;
-        Pause.Content = "Пауза";
+        Start.IsEnabled = false;
+        Start.Content = Mode.SelectedIndex == 3 ? "Открыть WAV" : "▶  Старт";
         ShowState("Подготовка моделей…");
         string result = "Готово.";
         bool completed = false;
@@ -141,8 +175,8 @@ public partial class MainWindow
         if (pausing && !stopping)
         {
             last = null;
-            Pause.Content = "Продолжить";
-            Pause.IsEnabled = true;
+            Start.Content = "▶  Продолжить";
+            Start.IsEnabled = true;
             ShowState("Пауза. Оба устройства выключены.");
         }
         else Finish(stopping ? "Остановлено." : result, completed && !stopping && Mode.SelectedIndex == 3);
@@ -161,9 +195,9 @@ public partial class MainWindow
         pending.Clear();
         cleared.Clear();
         if (!keepCaption) last = null;
-        Start.IsEnabled = Inputs.IsEnabled = true;
-        Pause.IsEnabled = Stop.IsEnabled = false;
-        Pause.Content = "Пауза";
+        Start.IsEnabled = Inputs.IsEnabled = Models.IsEnabled = true;
+        Stop.IsEnabled = false;
+        Start.Content = Mode.SelectedIndex == 3 ? "Открыть WAV" : "▶  Старт";
         Options.IsExpanded = true;
         pausing = stopping = false;
         ShowState(message);
@@ -174,7 +208,7 @@ public partial class MainWindow
         if (run == null || stopping) return;
         if (!running) { await RunCycle(); return; }
         pausing = true;
-        Pause.IsEnabled = false;
+        Start.IsEnabled = false;
         Talk.Visibility = Visibility.Collapsed;
         run.Pause();
         ShowState("Завершаю распознавание принятых фрагментов…");
@@ -186,7 +220,7 @@ public partial class MainWindow
         if (!running) { Finish("Остановлено."); return; }
         stopping = true;
         last = null;
-        Stop.IsEnabled = Pause.IsEnabled = false;
+        Stop.IsEnabled = Start.IsEnabled = false;
         Talk.Visibility = Visibility.Collapsed;
         run.Stop();
         ShowState("Остановка…");

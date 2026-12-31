@@ -29,7 +29,7 @@ sealed class Overlay : Window
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(System.Drawing.Point point);
     readonly Thumb move = new() { Tag = "✥   Переместить субтитры", Cursor = Cursors.SizeAll,
         ToolTip = "Удерживайте левую кнопку и тяните окно, в том числе на другой монитор." };
-    readonly Thumb grip = new() { Tag = "Ширина   ◢", Cursor = Cursors.SizeWE,
+    readonly Thumb grip = new() { Tag = "◢", Cursor = Cursors.SizeWE,
         HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0,5,0,0),
         ToolTip = "Потяните влево или вправо, чтобы изменить ширину. Высота подстроится под текст." };
     readonly TextBlock locked = new() { FontSize = 13, Foreground = Brushes.LightSteelBlue, TextWrapping = TextWrapping.Wrap };

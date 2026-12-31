@@ -15,7 +15,7 @@ namespace LiveTraductor.Desktop;
 public partial class MainWindow : Window
 {
     static readonly string[] Codes = ["es", "ru", "en"];
-    static readonly string[] Profiles = ["--hy", "--opus", "--tiny"];
+    static readonly string[] Profiles = ["--hy", "--opus", "--tiny", "--base-en", "--tiny-en"];
     static readonly string SettingsPath = Path.Combine(AppContext.BaseDirectory, "settings.json");
     readonly bool smoke = Environment.GetCommandLineArgs().Contains("--ui-smoke");
     readonly ObservableCollection<HistoryLine> history = [];
@@ -30,11 +30,11 @@ public partial class MainWindow : Window
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd, int id);
 
     sealed record Preferences(int From, int To, int Profile, bool Original, double Size, double Shade, int Color,
-        bool Pinned = false, int Acceleration = 0, bool ShortPause = false);
+        bool Pinned = false, int Acceleration = 0, bool ShortPause = false, bool SpeechGpu = false, bool Sensitive = false);
     sealed record HistoryLine(int Run, Caption Line)
     {
         public string Original => Line.Original;
-        public string Result => Line.Translation ?? (Line.Final ? "" : "Перевожу…");
+        public string Result => Line.Translation ?? (Line.Final ? Line.Transcript ? "" : "Перевод не получен" : "Перевожу…");
         public string Timing => Line.Times is not { } t ? "" :
             (t.Wait < 0 ? "" : $"Пауза {t.Wait} · ") + (t.Queue < 0 ? "" : $"Очередь {t.Queue} · ") +
             $"Речь {t.Asr}" + (t.Mt is long mt ? $" · Перевод {mt}" : "") +
@@ -65,7 +65,7 @@ public partial class MainWindow : Window
         From.SelectedIndex = Math.Clamp(settings.From, 0, 2);
         To.SelectedIndex = Math.Clamp(settings.To, 0, 2);
         if (To.SelectedIndex == From.SelectedIndex) To.SelectedIndex = (From.SelectedIndex + 1) % 3;
-        Profile.SelectedIndex = Math.Clamp(settings.Profile, 0, 2);
+        Profile.SelectedIndex = Math.Clamp(settings.Profile, 0, Profiles.Length - 1);
         ShowOriginal.IsChecked = settings.Original;
         Size.Value = settings.Size;
         Shade.Value = settings.Shade;
@@ -73,6 +73,8 @@ public partial class MainWindow : Window
         Pin.IsChecked = settings.Pinned;
         Compute.SelectedIndex = Math.Clamp(settings.Acceleration, 0, 2);
         ShortPause.IsChecked = settings.ShortPause;
+        SpeechGpu.IsChecked = settings.SpeechGpu;
+        Sensitive.IsChecked = settings.Sensitive;
         initialized = true;
         ModeChanged(this, null!);
         Status.Text = "Выберите источник и нажмите «Старт».";
@@ -138,7 +140,9 @@ public partial class MainWindow : Window
         Profile.Visibility = only ? Visibility.Collapsed : Visibility.Visible;
         if (run == null && last?.Transcript != only) { last = null; UpdateOverlay(); }
         bool opus = Mode.SelectedIndex != 2 && From.SelectedIndex is 0 or 2 && To.SelectedIndex == 1;
-        if (!opus) Profile.SelectedIndex = 0;
+        bool english = opus && From.SelectedIndex == 2;
+        if (!opus || !english && Profile.SelectedIndex >= 3) Profile.SelectedIndex = 0;
+        ((ComboBoxItem)Profile.Items[3]).IsEnabled = ((ComboBoxItem)Profile.Items[4]).IsEnabled = english;
         ((ComboBoxItem)Profile.Items[1]).IsEnabled = ((ComboBoxItem)Profile.Items[2]).IsEnabled = opus;
         ProfileChanged(this, e);
     }
@@ -164,21 +168,49 @@ public partial class MainWindow : Window
     {
         if (AsrOnly.IsChecked == true) return AsrProfile.SelectedIndex == 1 ? "TinyAsr" : "BaseAsr";
         if (Profile.SelectedIndex == 0) return "Hy";
+        if (Profile.SelectedIndex >= 3) return Profile.SelectedIndex == 3 ? "EnglishBase" : "EnglishTiny";
         return (Profile.SelectedIndex == 1 ? "Opus" : "Tiny") + (From.SelectedIndex == 2 ? "En" : "");
     }
 
     void SwapClick(object sender, RoutedEventArgs e) =>
         (From.SelectedIndex, To.SelectedIndex) = (To.SelectedIndex, From.SelectedIndex);
 
-    void ModelsClick(object sender, RoutedEventArgs e)
+    CancellationTokenSource? download;
+    async void ModelsClick(object sender, RoutedEventArgs e)
     {
-        var profile = DownloadProfile();
+        if (download != null) { download.Cancel(); return; }
+        if (run != null || readingDevices) return;
         var folder = Path.Combine(AppContext.BaseDirectory, "models");
-        var state = string.Join("\n", ModelFiles.Names.Select(f =>
-            (ModelFiles.Problem(folder, f) == null ? "✓  " : "—  ") + f));
-        var command = $@".\scripts\Get-Models.ps1 -AppDir . -Profile {profile}";
-        if (MessageBox.Show(this, $"Модели рядом с программой (✓ — размер совпадает)\n{state}\n\nДля загрузки откройте PowerShell в папке приложения и выполните\n{command}\n\nСкопировать команду? Загрузка не начнётся автоматически.",
-            "Локальные модели", MessageBoxButton.YesNo) == MessageBoxResult.Yes) Copy(command);
+        var files = ModelFiles.Required(SelectedProfile(), true, AsrOnly.IsChecked != true, Codes[From.SelectedIndex]).ToArray();
+        var missing = files.Where(f => !File.Exists(Path.Combine(folder, f))).Sum(ModelFiles.Size);
+        var command = $@".\scripts\Get-Models.ps1 -AppDir . -Profile {DownloadProfile()}";
+        var answer = MessageBox.Show(this,
+            "Выбранный комплект\n" + string.Join("\n", files) +
+            $"\n\nДа — проверить SHA-256 и скачать недостающее с huggingface.co по HTTPS (до {Math.Ceiling(missing / 1000000d)} МБ)." +
+            $"\nНет — скопировать команду PowerShell\n{command}\nОтмена — закрыть. Ручная установка описана в docs/models.md.",
+            "Модели", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
+        if (answer == MessageBoxResult.No) Copy(command);
+        if (answer != MessageBoxResult.Yes) return;
+        using var cancel = download = new CancellationTokenSource(TimeSpan.FromHours(2));
+        Models.Content = "Отмена";
+        Start.IsEnabled = Inputs.IsEnabled = false;
+        var progress = new Progress<string>(value => { if (download == cancel) Status.Text = value; });
+        try
+        {
+            using var client = new System.Net.Http.HttpClient();
+            await Task.Run(() => Installer.Prepare(folder, files, client, progress, cancel.Token));
+            Status.Text = "Модели проверены. Можно начинать.";
+        }
+        catch (OperationCanceledException) { Status.Text = "Загрузка отменена или истекло время ожидания."; }
+        catch (InvalidDataException ex) { Status.Text = ex.Message; }
+        catch { Status.Text = "Проверьте сеть, место и доступ к папке. Ручная установка в docs/models.md."; }
+        finally
+        {
+            download = null;
+            Models.Content = "Модели";
+            Start.IsEnabled = Inputs.IsEnabled = true;
+            if (closeRequested) Close();
+        }
     }
 
     void ShowLine(Caption line, int? sessionId = null)
@@ -305,6 +337,12 @@ public partial class MainWindow : Window
 
     void ClosingPanel(object? sender, CancelEventArgs e)
     {
+        if (download != null)
+        {
+            e.Cancel = closeRequested = true;
+            download.Cancel();
+            return;
+        }
         if (running)
         {
             e.Cancel = true;
@@ -320,7 +358,7 @@ public partial class MainWindow : Window
         {
             var prefs = new Preferences(From.SelectedIndex, To.SelectedIndex, Profile.SelectedIndex,
                 ShowOriginal.IsChecked == true, Size.Value, Shade.Value, ColorChoice.SelectedIndex,
-                Pin.IsChecked == true, Compute.SelectedIndex, ShortPause.IsChecked == true);
+                Pin.IsChecked == true, Compute.SelectedIndex, ShortPause.IsChecked == true, SpeechGpu.IsChecked == true, Sensitive.IsChecked == true);
             File.WriteAllText(SettingsPath, JsonSerializer.Serialize(prefs));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
@@ -368,18 +406,27 @@ public partial class MainWindow : Window
         ClearClick(this, new RoutedEventArgs());
         Mode.SelectedIndex = 2;
         if (history.Count != 0 || Mic.Visibility != Visibility.Visible || run != null) throw new InvalidOperationException();
+        Mode.SelectedIndex = 0;
+        Inputs.IsEnabled = false;
+        Ready("test");
+        if (!Start.IsEnabled || !Start.Content.ToString()!.Contains("Пауза") ||
+            !ShortPause.IsEnabled || !ShowOriginal.IsEnabled || !Pin.IsEnabled || !Size.IsEnabled || Profile.IsEnabled)
+            throw new InvalidOperationException();
+        Finish("");
+        if (!Start.Content.ToString()!.Contains("Старт") || !Profile.IsEnabled) throw new InvalidOperationException();
         if (fixture == null) return;
         Mode.SelectedIndex = 3;
         From.SelectedIndex = mode == null ? 0 : 2;
         To.SelectedIndex = 1;
-        Profile.SelectedIndex = 2;
+        Profile.SelectedIndex = mode == "en" ? 3 : 2;
+        SpeechGpu.IsChecked = mode == "en";
         AsrOnly.IsChecked = mode == "asr";
         bool only = AsrOnly.IsChecked == true;
         if (To.IsEnabled == only || Swap.IsEnabled == only || ShowOriginal.IsEnabled == only ||
-            DownloadProfile() != (only ? "TinyAsr" : mode == null ? "Tiny" : "TinyEn"))
+            DownloadProfile() != (only ? "TinyAsr" : mode == null ? "Tiny" : "EnglishBase"))
             throw new InvalidOperationException();
         await LaunchAsync(new ConversationOptions("replay", fixture, "", SelectedProfile(),
-            new Direction(Codes[From.SelectedIndex], "ru"), only, false));
+            new Direction(Codes[From.SelectedIndex], "ru"), only, false, SpeechGpu: SpeechGpu.IsChecked == true));
         if (history.Count != 1 || !history[0].Line.Final || run != null) throw new InvalidOperationException();
         var final = history[0].Line;
         if (only)
