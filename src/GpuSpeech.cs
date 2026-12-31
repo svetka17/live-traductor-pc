@@ -11,6 +11,27 @@ sealed class GpuSpeech(string file, int threads, string language) : IRecognizer
     WhisperRecognizer? fallback;
     public bool OnCpu => fallback != null;
 
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate int DeviceCount();
+
+    // The loader can exist without a driver. Check the active ggml backend in
+    // the worker only: incompatible drivers may abort the native process.
+    static bool HasAdapter()
+    {
+        if (RuntimeOptions.LoadedLibrary != RuntimeLibrary.Vulkan) return false;
+        bool windows = OperatingSystem.IsWindows();
+        var path = Path.Combine(AppContext.BaseDirectory, "runtimes", "vulkan",
+            windows ? "win-x64" : "linux-x64",
+            windows ? "ggml-vulkan-whisper.dll" : "libggml-vulkan-whisper.so");
+        var library = NativeLibrary.Load(path);
+        try
+        {
+            var count = NativeLibrary.GetExport(library, "ggml_backend_vk_get_device_count");
+            return Marshal.GetDelegateForFunctionPointer<DeviceCount>(count)() > 0;
+        }
+        finally { NativeLibrary.Free(library); }
+    }
+
     public static int Serve(string model, string lang)
     {
         try
@@ -22,6 +43,7 @@ sealed class GpuSpeech(string file, int threads, string language) : IRecognizer
             RuntimeOptions.ForcedRuntimeLibrary = RuntimeLibrary.Vulkan;
             using var engine = new WhisperRecognizer(Path.Combine(AppContext.BaseDirectory, "models", model),
                 Math.Clamp(Environment.ProcessorCount - 2, 1, 4), lang, true);
+            bool checkedDevice = false;
             while (true)
             {
                 int count = input.ReadInt32();
@@ -29,6 +51,8 @@ sealed class GpuSpeech(string file, int threads, string language) : IRecognizer
                 var pcm = new float[count];
                 input.BaseStream.ReadExactly(MemoryMarshal.AsBytes(pcm.AsSpan()));
                 string text = engine.RecognizeAsync(pcm, () => { }, default).GetAwaiter().GetResult();
+                if (!checkedDevice && !HasAdapter()) return 1;
+                checkedDevice = true;
                 var data = Encoding.UTF8.GetBytes(text);
                 output.Write(0x4C544153);
                 output.Write(data.Length);
@@ -51,6 +75,8 @@ sealed class GpuSpeech(string file, int threads, string language) : IRecognizer
         token.ThrowIfCancellationRequested();
         if (worker == null)
         {
+            if (OperatingSystem.IsWindows() && !File.Exists(Path.Combine(Environment.SystemDirectory, "vulkan-1.dll")))
+                throw new DllNotFoundException();
             var start = new ProcessStartInfo(Environment.ProcessPath!)
             {
                 UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true,

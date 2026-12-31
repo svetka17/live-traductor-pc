@@ -134,7 +134,10 @@ public partial class MainWindow : Window
         if (!initialized) return;
         bool only = AsrOnly.IsChecked == true;
         if (only && AsrProfile.Visibility != Visibility.Visible)
-            AsrProfile.SelectedIndex = Profile.SelectedIndex == 2 ? 1 : 0;
+            AsrProfile.SelectedIndex = Math.Max(0, Profile.SelectedIndex - 1);
+        bool en = From.SelectedIndex == 2;
+        if (!en && AsrProfile.SelectedIndex >= 2) AsrProfile.SelectedIndex = 0;
+        ((ComboBoxItem)AsrProfile.Items[2]).IsEnabled = ((ComboBoxItem)AsrProfile.Items[3]).IsEnabled = en;
         To.IsEnabled = Swap.IsEnabled = ShowOriginal.IsEnabled = !only;
         AsrProfile.Visibility = only ? Visibility.Visible : Visibility.Collapsed;
         Profile.Visibility = only ? Visibility.Collapsed : Visibility.Visible;
@@ -158,7 +161,7 @@ public partial class MainWindow : Window
 
     string SelectedProfile()
     {
-        if (AsrOnly.IsChecked == true) return AsrProfile.SelectedIndex == 1 ? "--tiny" : "--hy";
+        if (AsrOnly.IsChecked == true) return AsrProfile.SelectedIndex switch { 1 => "--tiny", 2 => "--base-en", 3 => "--tiny-en", _ => "--hy" };
         return Profile.SelectedIndex == 0
             ? Compute.SelectedIndex switch { 1 => "--auto", 2 => "--vulkan", _ => "--hy" }
             : Profiles[Profile.SelectedIndex];
@@ -166,7 +169,7 @@ public partial class MainWindow : Window
 
     string DownloadProfile()
     {
-        if (AsrOnly.IsChecked == true) return AsrProfile.SelectedIndex == 1 ? "TinyAsr" : "BaseAsr";
+        if (AsrOnly.IsChecked == true) return AsrProfile.SelectedIndex switch { 1 => "TinyAsr", 2 => "EnglishBaseAsr", 3 => "EnglishTinyAsr", _ => "BaseAsr" };
         if (Profile.SelectedIndex == 0) return "Hy";
         if (Profile.SelectedIndex >= 3) return Profile.SelectedIndex == 3 ? "EnglishBase" : "EnglishTiny";
         return (Profile.SelectedIndex == 1 ? "Opus" : "Tiny") + (From.SelectedIndex == 2 ? "En" : "");
@@ -420,6 +423,12 @@ public partial class MainWindow : Window
         To.SelectedIndex = 1;
         Profile.SelectedIndex = mode == "en" ? 3 : 2;
         SpeechGpu.IsChecked = mode == "en";
+        if (mode == "en")
+        {
+            AsrOnly.IsChecked = true;
+            if (DownloadProfile() != "EnglishBaseAsr" || SelectedProfile() != "--base-en")
+                throw new InvalidOperationException();
+        }
         AsrOnly.IsChecked = mode == "asr";
         bool only = AsrOnly.IsChecked == true;
         if (To.IsEnabled == only || Swap.IsEnabled == only || ShowOriginal.IsEnabled == only ||

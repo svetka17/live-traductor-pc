@@ -104,7 +104,7 @@ jobs:
         if: "!cancelled() && steps.prepare.outcome == 'success'"
         shell: pwsh
         run: |
-          python qa/english.py 'artifacts/Проверка пути/LiveTraductor.exe' artifacts/english.wav
+          python qa/english.py 'artifacts/Проверка пути/LiveTraductor.exe' artifacts/english.wav --test-missing-vulkan
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           'Thank you.' | & './artifacts/Проверка пути/LiveTraductor.exe' --vulkan --pair en-ru --session
 

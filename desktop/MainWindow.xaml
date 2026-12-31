@@ -74,6 +74,8 @@
        <ComboBox x:Name="AsrProfile" SelectedIndex="0" Visibility="Collapsed" AutomationProperties.Name="Распознавание">
         <ComboBoxItem>Whisper Base</ComboBoxItem>
         <ComboBoxItem>Whisper Tiny · быстрее, возможны ошибки</ComboBoxItem>
+        <ComboBoxItem>Whisper Base.en · английский</ComboBoxItem>
+        <ComboBoxItem>Whisper Tiny.en · английский</ComboBoxItem>
        </ComboBox>
        <ComboBox x:Name="Compute" SelectedIndex="0" Margin="0,5,0,0" AutomationProperties.Name="Ускорение Hy"
          ToolTip="Только перевод Hy. Авто проверяет наличие Vulkan в Windows. При смене CPU на GPU перезапустите программу.">

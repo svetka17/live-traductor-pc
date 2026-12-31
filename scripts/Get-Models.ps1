@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$AppDir,
-    [ValidateSet('Hy', 'Opus', 'Tiny', 'OpusEn', 'TinyEn', 'BaseAsr', 'TinyAsr', 'EnglishBase', 'EnglishTiny', 'All')][string]$Profile = 'Hy'
+    [ValidateSet('Hy', 'Opus', 'Tiny', 'OpusEn', 'TinyEn', 'BaseAsr', 'TinyAsr', 'EnglishBase', 'EnglishTiny', 'EnglishBaseAsr', 'EnglishTinyAsr', 'All')][string]$Profile = 'Hy'
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -37,10 +37,10 @@ if ($Profile -in 'Hy','Opus','OpusEn','BaseAsr','All') {
 if ($Profile -in 'Tiny','TinyEn','TinyAsr','All') {
     Get-VerifiedModel 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.bin' 'be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21'
 }
-if ($Profile -in 'EnglishBase','All') {
+if ($Profile -in 'EnglishBase','EnglishBaseAsr','All') {
     Get-VerifiedModel 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en.bin' 'a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002'
 }
-if ($Profile -in 'EnglishTiny','All') {
+if ($Profile -in 'EnglishTiny','EnglishTinyAsr','All') {
     Get-VerifiedModel 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.en.bin' '921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f'
 }
 $models = $folder

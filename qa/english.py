@@ -5,7 +5,7 @@ import re
 import subprocess
 import sys
 
-exe, wav = (Path(s).resolve(strict=True) for s in sys.argv[1:])
+exe, wav = (Path(s).resolve(strict=True) for s in sys.argv[1:3])
 
 def execute(profile, mode, data):
     p = subprocess.run([exe, profile, "--pair", "en-ru", mode], input=data, encoding="utf-8",
@@ -14,6 +14,21 @@ def execute(profile, mode, data):
     assert p.returncode == 0 and "ready=1" in p.stderr
     assert "thank" not in p.stderr.lower() and "спасибо" not in p.stderr.lower()
     return p
+
+# Verify recovery even on a runner with a working Vulkan driver. Hide only
+# the test CLI's Vulkan directory. The GUI package remains untouched.
+if sys.argv[3:] == ["--test-missing-vulkan"]:
+    backend = exe.parent / "runtimes" / "vulkan"
+    held = backend.with_name("vulkan-held")
+    backend.rename(held)
+    try:
+        p = subprocess.run([exe, "--asr-gpu", "--base-en", "--pair", "en-ru", "--replay", wav],
+                           text=True, encoding="utf-8", capture_output=True, timeout=100)
+        assert p.returncode == 0 and "asr_vulkan_failed=1 fallback=CPU" in p.stderr, p.stderr
+        assert p.stdout.count("EN  ") == p.stdout.count("RU  ") == 1
+        print("PASS Vulkan ASR unavailable, CPU produced one matching pair", flush=True)
+    finally:
+        held.rename(backend)
 
 cases = [
     ("Thank you for the invitation.", ["спасибо", "приглашен"]),
