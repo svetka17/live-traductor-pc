@@ -2,6 +2,8 @@
 
 ## Установка без скрипта
 
+В GUI выберите источник, языки и профиль, затем «Модели → Да». Сеть используется только для отсутствующих файлов после явного согласия. Известные размеры ограничивают загрузку, SHA-256 проверяется до переноса из временного .part. Существующие файлы не перезаписываются. Если модель повреждена, перенесите её из папки вручную.
+
 Если PowerShell блокирует `Get-Models.ps1`, скачайте файлы через браузер. Все ссылки ниже ведут на закреплённые версии данных на Hugging Face. Запускать скрипт, менять политику Windows или входить в аккаунт не требуется.
 
 ### Base + OPUS для EN → RU
@@ -44,7 +46,11 @@ certutil -hashfile "models\opus-en\decoder_model_quantized.onnx" SHA256
 | `Hy` | `ggml-base.bin` | `models/Hy-MT3-1.8B-Q4_K_M.gguf` |
 | `BaseAsr` | `ggml-base.bin` | без перевода |
 | `TinyAsr` | `ggml-tiny.bin` | без перевода |
-| `All` | оба файла Whisper | Hy и обе папки OPUS, всего 11 файлов вместе с Whisper |
+| `EnglishBase` | `ggml-base.en.bin` | все 4 файла `models/opus-en/` |
+| `EnglishTiny` | `ggml-tiny.en.bin` | все 4 файла `models/opus-en/` |
+| `EnglishBaseAsr` | `ggml-base.en.bin` | без перевода |
+| `EnglishTinyAsr` | `ggml-tiny.en.bin` | без перевода |
+| `All` | четыре файла Whisper | Hy и обе папки OPUS, всего 13 файлов вместе с Whisper |
 
 ### Общие файлы
 
@@ -53,6 +59,8 @@ certutil -hashfile "models\opus-en\decoder_model_quantized.onnx" SHA256
 | [`models/Hy-MT3-1.8B-Q4_K_M.gguf`](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/02969629feae5b30a9c084179517a5de188f8862/Hy-MT3-1.8B-Q4_K_M.gguf) | `bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942` |
 | [`models/ggml-base.bin`](https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin) | `60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe` |
 | [`models/ggml-tiny.bin`](https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.bin) | `be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21` |
+| [`models/ggml-base.en.bin`](https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en.bin) | `a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002` |
+| [`models/ggml-tiny.en.bin`](https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.en.bin) | `921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f` |
 
 ### Перевод ES → RU
 
@@ -82,6 +90,9 @@ certutil -hashfile "models\opus-en\decoder_model_quantized.onnx" SHA256
 В импортируемых DLL Windows x64 обнаружены MSVCP140, VCRUNTIME140, VCRUNTIME140_1 и VCOMP140. Нужна проверка на чистой Windows и решение по локальному размещению разрешённых компонентов либо статической сборке. Ускорение NVIDIA пока выключено, VRAM не измерялась.
 
 ## Дополнительные профили
+
+- Whisper base.en (147 964 211 байт) и tiny.en (77 704 715 байт) предназначены для английского. [MIT для кода и весов Whisper](https://github.com/openai/whisper#license). Веса загружаются отдельно без регистрации.
+- [Whisper.net.Runtime.Vulkan 1.9.6](https://www.nuget.org/packages/Whisper.net.Runtime.Vulkan/1.9.6) для Windows x64, MIT. Отдельный процесс изолирует выбор нативной библиотеки от CPU. [NVIDIA указывает GTX 1070 в списке Pascal с Vulkan](https://developer.nvidia.com/vulkan-driver). Требуется совместимый драйвер. В таблице импортов DLL Vulkan проверены зависимости от vulkan-1.dll, VCOMP140, MSVCP140 и VCRUNTIME140/140_1. Поддержка API не гарантирует успешную загрузку этой библиотеки, использование конкретного устройства или выигрыш в скорости.
 
 - Многоязычный [Whisper tiny](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-tiny.bin) — 77 691 713 байт, MIT.
 - [Helsinki-NLP OPUS-MT ES → RU](https://huggingface.co/Helsinki-NLP/opus-mt-es-ru) — Apache-2.0 согласно карточке исходной модели. Для локального эксперимента взяты [конвертированные ONNX-графы Xenova](https://huggingface.co/Xenova/opus-mt-es-ru/tree/268ccd60bde3cabde17068d482ca6930512f1a85) с INT8, словарём и source.spm, суммарно 114 702 555 байт. У конверсии отдельно не указана лицензия. Веса не распространяются. Все четыре файла получены без аккаунта, для ручной установки разместить в models/opus без вложенной папки onnx. В отличие от стандартного поиска по нескольким гипотезам здесь используется жадный декодер без кэша. Контролировать сокращения фраз и названия продуктов.
