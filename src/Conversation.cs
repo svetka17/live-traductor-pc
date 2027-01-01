@@ -1,9 +1,6 @@
 using System.Diagnostics;
 using System.Threading.Channels;
 
-sealed record ConversationOptions(string Kind, string Output, string Mic, string Profile, Direction Pair,
-    bool Transcribe, bool Hold, bool ShortPause = false, bool SpeechGpu = false, bool Sensitive = false, bool Connected = false);
-
 /// Owns the engines, not the windows. A pause closes capture and drains pending speech.
 /// A stop cancels inference as well. A push-to-talk release ends only the current mic input.
 sealed class Conversation(ConversationOptions options, Action<Caption> caption, Action<CaptureState> meter,
@@ -20,6 +17,7 @@ sealed class Conversation(ConversationOptions options, Action<Caption> caption, 
     volatile bool shortPause = options.ShortPause;
     public Func<int>? HistoryEpoch { get; init; }
     public Action<Health>? Report { get; init; }
+    public ConversationOptions Settings => options;
     public void SetShortPause(bool value) => shortPause = value;
 
     public void ClearContext()

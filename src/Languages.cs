@@ -87,3 +87,6 @@ sealed class PacketCounter
         next = start + count;
     }
 }
+
+sealed record ConversationOptions(string Kind, string Output, string Mic, string Profile, Direction Pair,
+    bool Transcribe, bool Hold, bool ShortPause = false, bool SpeechGpu = false, bool Sensitive = false, bool Connected = false);

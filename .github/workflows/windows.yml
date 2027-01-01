@@ -38,6 +38,8 @@ jobs:
           $process = Start-Process -FilePath 'artifacts/Панель WPF/LiveTraductor.exe' -ArgumentList '--ui-smoke' -PassThru
           if (!$process.WaitForExit(60000)) { throw 'GUI did not close' }
           if ($process.ExitCode) { throw "GUI smoke test failed ($($process.ExitCode))" }
+      - name: Check TXT snapshots and privacy across sources, pauses and model changes
+        run: dotnet run --project qa/Reports -c Release
       - name: Check speech boundaries and bounded queue
         run: dotnet run --project qa/Audio -c Release
       - name: Test pinned profiles without downloads

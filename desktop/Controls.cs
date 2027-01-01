@@ -69,6 +69,7 @@ public partial class MainWindow
     readonly Dictionary<string, Health> flows = [];
     void ShowHealth(Health h)
     {
+        journal.Update(h);
         flows[h.Kind] = h;
         if (h.Backend.Contains("резерв") && Mode.SelectedIndex != 2)
             Status.Text = Status.Text.Replace("ASR Vulkan · адаптер найден", h.Backend);
@@ -141,6 +142,7 @@ public partial class MainWindow
             line => Ui(() => { if (!stopping) ShowLine(line, id); }),
             state => Ui(() => Meter(state)), backend => Ui(() => Ready(backend)))
         {
+            HistoryEpoch = () => journal.Epoch,
             Report = h => Ui(() => ShowHealth(h))
         };
         Inputs.IsEnabled = Models.IsEnabled = false;
@@ -156,6 +158,8 @@ public partial class MainWindow
     async Task RunCycle()
     {
         var current = run!;
+        journal.Begin(generation, current.Settings, ShortPause.IsChecked == true);
+        string? failure = null;
         pausing = stopping = false;
         running = Stop.IsEnabled = true;
         Start.IsEnabled = false;
@@ -172,6 +176,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             pausing = false;
+            failure = ex.GetType().Name;
             result = ex switch
             {
                 InvalidDataException => ex.Message,
@@ -183,6 +188,7 @@ public partial class MainWindow
         // Drain all queued caption and counter callbacks before Finish
         // invalidates the run guard, including on cancellation.
         await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Normal);
+        journal.End(failure != null ? "error" : stopping ? "stopped" : pausing ? "paused" : "completed", failure);
         running = false;
         Talk.Visibility = Visibility.Collapsed;
         Meter(new CaptureState("mic", false, 0, 0));
@@ -233,7 +239,7 @@ public partial class MainWindow
     void StopClick(object sender, RoutedEventArgs e)
     {
         if (run == null) return;
-        if (!running) { Finish("Остановлено."); return; }
+        if (!running) { journal.StopPaused(); Finish("Остановлено."); return; }
         stopping = true;
         last = null;
         Stop.IsEnabled = Start.IsEnabled = false;

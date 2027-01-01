@@ -254,6 +254,7 @@ public partial class MainWindow : Window
     {
         Dispatcher.VerifyAccess();
         if (sessionId.HasValue && sessionId != generation) return;
+        if (line.Trace is { } trace && trace.Epoch != journal.Epoch) return;
         if (line.Times?.SpeechEnd is long end)
             line = line with { LatencyMs = (long)System.Diagnostics.Stopwatch.GetElapsedTime(end).TotalMilliseconds };
         var key = (generation, line.Id);
@@ -270,6 +271,9 @@ public partial class MainWindow : Window
             else return;
         }
         else history.Add(row);
+        journal.Accept(line, new ViewFlags(overlay.IsVisible,
+            overlay.IsVisible && !line.Transcript && ShowOriginal.IsChecked == true,
+            ShowHistory.IsChecked == true, overlay.IsVisible && Pass.IsChecked == true, Topmost));
         if (!line.Final) pending[key] = row;
         Empty.Visibility = Visibility.Collapsed;
         // History may show drafts. Captions advance only to a complete, newer result.
@@ -291,8 +295,10 @@ public partial class MainWindow : Window
     void LatestClick(object sender, RoutedEventArgs e) { following = true; Log.ScrollToEnd(); }
     void ClearClick(object sender, RoutedEventArgs e)
     {
+        journal.Clear(ShortPause.IsChecked == true);
         run?.ClearContext();
-        cleared.UnionWith(pending.Keys);
+        // Traced clips are invalidated by epoch, including work still in ASR.
+        cleared.UnionWith(pending.Where(p => p.Value.Line.Trace == null).Select(p => p.Key));
         pending.Clear();
         history.Clear();
         following = true;
@@ -309,12 +315,43 @@ public partial class MainWindow : Window
         try { Clipboard.SetText(text); }
         catch (ExternalException) { Status.Text = "Буфер обмена занят. Повторите копирование."; }
     }
-    void ExportClick(object sender, RoutedEventArgs e)
+    readonly TestJournal journal = new();
+
+    // Only the offline --ui-smoke harness substitutes the two native dialogs.
+    Func<string, string?>? smokeDestination;
+    Task? smokeExport;
+
+    async void ExportClick(object sender, RoutedEventArgs e)
     {
-        var dialog = new SaveFileDialog { Filter = "Текст UTF-8|*.txt", FileName = "LiveTraductor.txt" };
-        if (dialog.ShowDialog(this) != true) return;
-        try { File.WriteAllText(dialog.FileName, string.Join("\r\n\r\n", history.Select(x => x.Text)), Encoding.UTF8); }
+        if (smoke && smokeDestination != null)
+        {
+            smokeExport = SaveReportAsync(smokeDestination);
+            return;
+        }
+        if (!journal.HasData) { Status.Text = "Сначала начните тест."; return; }
+        if (MessageBox.Show(this, TestJournal.Warning + "\n\nСохранить снимок всей истории?",
+            "Сохранить TXT", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
+            != MessageBoxResult.Yes) return;
+        Export.IsEnabled = false;
+        try
+        {
+            await SaveReportAsync(name =>
+            {
+                var dialog = new SaveFileDialog
+                {
+                    Filter = "Отчёт UTF-8|*.txt", DefaultExt = ".txt", FileName = name, OverwritePrompt = true
+                };
+                return dialog.ShowDialog(this) == true ? dialog.FileName : null;
+            });
+        }
         catch { Status.Text = "Не удалось сохранить файл. Выберите доступную папку."; }
+        finally { Export.IsEnabled = true; }
+    }
+
+    async Task SaveReportAsync(Func<string, string?> choose)
+    {
+        var report = await journal.SnapshotAsync();
+        if (choose(report.FileName) is string path) await report.SaveAsync(path);
     }
 
     IntPtr HotkeyMessage(IntPtr hwnd, int msg, IntPtr w, IntPtr l, ref bool handled)
@@ -400,6 +437,46 @@ public partial class MainWindow : Window
             File.WriteAllText(SettingsPath, JsonSerializer.Serialize(prefs));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    async Task SmokeExportAsync()
+    {
+        var dir = Directory.CreateTempSubdirectory("Проверка TXT ");
+        try
+        {
+            string path = Path.Combine(dir.FullName, "Снимок.txt");
+            journal.Begin(++generation, new ConversationOptions("replay", "secret.wav", "secret-device",
+                "--small", Direction.Default, false, false), false);
+            var draft = new Caption("replay", 1, DateTime.Now, "Número uno", null, false, -1,
+                new StageTimes(-1, 17, 88, null, null), false, 0, 24000, "pause",
+                new ClipTrace(11, 1, journal.Epoch, 440, new Execution("cpu", "cpu")));
+            ShowLine(draft);
+            smokeDestination = name =>
+            {
+                if (!name.EndsWith("_ES-RU_Small-OPUS_CPU.txt")) throw new InvalidOperationException();
+                ShowLine(draft with { Final = true, Translation = "Число один" });
+                return path;
+            };
+            Export.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await (smokeExport ?? throw new InvalidOperationException());
+            var text = await File.ReadAllTextAsync(path);
+            if (!text.Contains("Número uno") || !text.Contains("pending") || text.Contains("Число один") ||
+                text.Contains("secret") || history.Count != 1 || !history[0].Line.Final)
+                throw new InvalidOperationException();
+            ClearClick(this, new RoutedEventArgs());
+            ShowLine(draft with { Final = true, Translation = "Поздний ответ" });
+            if (history.Count != 0 || (await journal.SnapshotAsync()).Text.Contains("Número uno"))
+                throw new InvalidOperationException();
+            journal.End("completed");
+            ClearClick(this, new RoutedEventArgs());
+            if (journal.HasData) throw new InvalidOperationException();
+        }
+        finally
+        {
+            smokeDestination = null;
+            smokeExport = null;
+            dir.Delete(true);
+        }
     }
 
     internal async Task SmokeTestAsync(string? fixture, string? mode)
@@ -492,6 +569,7 @@ public partial class MainWindow : Window
         ShowHealth(new Health("replay", default(GateStats) with { Pending = 5 }, 0, 0, 0, 0, 0, 0, "test", 0));
         ShowHealth(flows["replay"] with { Gate = default, Done = 6 });
         if (!FlowInfo.Text.Contains("очередь 0") || !FlowInfo.Text.Contains("готово 6")) throw new InvalidOperationException();
+        await SmokeExportAsync();
         if (fixture == null) return;
         Mode.SelectedIndex = 3;
         From.SelectedIndex = mode == null ? 0 : 2;

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../desktop/TestJournal.cs" Link="TestJournal.cs" />
+    <Compile Include="../../src/Languages.cs" Link="Languages.cs" />
+    <Compile Include="../../src/ModelFiles.cs" Link="ModelFiles.cs" />
+    <Compile Include="../../src/Lecture.cs" Link="Lecture.cs" />
+    <Compile Include="../../src/SpeechGate.cs" Link="SpeechGate.cs" />
+  </ItemGroup>
+</Project>
