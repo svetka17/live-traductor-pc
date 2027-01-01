@@ -35,7 +35,7 @@ public partial class MainWindow
                 "Включение микрофона", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
             return null;
         return new ConversationOptions(kind, output, mic, profile, pair, transcribe, hold, ShortPause.IsChecked == true,
-            SpeechGpu.IsChecked == true, Sensitive.IsChecked == true);
+            SpeechGpu.IsChecked == true, Sensitive.IsChecked == true, !transcribe && Connected.IsChecked == true);
     }
 
     void ShowState(string message)
@@ -70,6 +70,8 @@ public partial class MainWindow
     void ShowHealth(Health h)
     {
         flows[h.Kind] = h;
+        if (h.Backend.Contains("резерв") && Mode.SelectedIndex != 2)
+            Status.Text = Status.Text.Replace("ASR Vulkan · адаптер найден", h.Backend);
         FlowInfo.Foreground = flows.Values.Any(x => x.Discontinuities + x.Gate.Dropped + x.Gate.Short +
             x.Empty + x.Failures + x.Cancelled + x.Gate.Forced > 0 || x.QueueMs > 1000)
             ? Brushes.Firebrick : (Brush)FindResource("Muted");
@@ -98,7 +100,8 @@ public partial class MainWindow
         if (Start.IsEnabled) Start.Content = "Ⅱ  Пауза";
         bool ptt = Mode.SelectedIndex == 2 && PushToTalk.IsChecked == true;
         Talk.Visibility = ptt ? Visibility.Visible : Visibility.Collapsed;
-        ShowState(backend + " · " + (Mode.SelectedIndex switch
+        string grouping = Connected.IsChecked == true && AsrOnly.IsChecked != true ? "Связный перевод · " : "";
+        ShowState(grouping + backend + " · " + (Mode.SelectedIndex switch
         {
             2 => "Диалог · мой ответ переводится в обратную сторону.",
             3 => "Распознаю WAV…",
@@ -121,6 +124,14 @@ public partial class MainWindow
     async Task LaunchAsync(ConversationOptions options)
     {
         int id = ++generation;
+        string from = options.Pair.From.ToUpperInvariant(), to = options.Pair.To.ToUpperInvariant();
+        string arrow = options.Kind == "dialog" ? "⇄" : "→";
+        string asr = options.Profile switch
+        {
+            "--base-en" => "Base.en", "--tiny-en" => "Tiny.en", "--tiny" => "Tiny", _ => "Base"
+        };
+        string mt = ModelFiles.IsOpus(options.Profile) ? "OPUS" : "Hy-MT3";
+        ActivePair.Text = options.Transcribe ? $"{from} · {asr} · без перевода" : $"{from} {arrow} {to} · {asr} + {mt}";
         void Ui(Action action) => Dispatcher.InvokeAsync(() =>
         {
             if (id == generation && run != null) action();
@@ -187,6 +198,7 @@ public partial class MainWindow
     {
         run?.Dispose();
         run = null;
+        ActivePair.Text = "";
         foreach (var row in pending.Values)
         {
             int index = history.IndexOf(row);

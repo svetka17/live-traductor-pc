@@ -24,6 +24,8 @@ try
     }
     bool quiet = args is ["--quiet", ..];
     if (quiet) args = args[1..];
+    bool connected = args is ["--connected", ..];
+    if (connected) args = args[1..];
     if (args is ["--devices"] or ["--probe", ..])
     {
         if (!OperatingSystem.IsWindows()) throw new InvalidDataException("Для WASAPI нужна Windows.");
@@ -51,14 +53,14 @@ try
         int seconds = 0;
         if (args.Length == 4 && (!int.TryParse(args[3], out seconds) || seconds is < 1 or > 3600))
             throw new InvalidDataException("Укажите длительность от 1 до 3600 секунд.");
-        using var pipeline = new Session(true, liveTranslate, profile, total, pair, gpu) { Sensitive = quiet };
+        using var pipeline = new Session(true, liveTranslate, profile, total, pair, gpu) { Sensitive = quiet, Connected = connected };
         await LivePipeline.RunAsync(live ? args[1] : args[0][2..], live ? args[2] : args[1], seconds, pipeline, cancel.Token);
         return 0;
     }
     if (args is ["--session"] or ["--wav-session"] or ["--wav-session", "--transcribe"])
     {
         var audio = args[0] == "--wav-session";
-        using var stream = new Session(audio, args.Length == 1, profile, total, pair, gpu);
+        using var stream = new Session(audio, args.Length == 1, profile, total, pair, gpu) { Connected = connected };
         await stream.WarmUpAsync(cancel.Token);
         while (await Console.In.ReadLineAsync(cancel.Token) is { } line)
         {
@@ -86,7 +88,7 @@ try
     if (args is ["--help"])
     {
         Console.WriteLine("После профиля можно задать --pair es-ru, en-ru, ru-es, ru-en, es-en или en-es.");
-        Console.WriteLine("LiveTraductor [PROFILE] (--live (loopback | mic) (default | ID) [seconds] | --replay FILE) [--transcribe]");
+        Console.WriteLine("LiveTraductor [PROFILE] [--pair es-ru] [--quiet] [--connected] (--live (loopback | mic) (default | ID) [seconds] | --replay FILE | --paced FILE) [--transcribe]");
         Console.WriteLine("LiveTraductor --devices | --probe (loopback | mic) (default | ID) [seconds]");
         Console.WriteLine("LiveTraductor [--asr-gpu] [--hy | --base-en | --tiny-en | --opus | --tiny | --vulkan | --auto] [--session | --wav-session | --text \"Buenos días\" | --wav FILE [--transcribe]] [--repeat N]");
         return 0;

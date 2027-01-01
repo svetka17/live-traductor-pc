@@ -2,10 +2,10 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
 
-readonly record struct Utterance(long Id, float[] Audio, long SpeechEnd, long QueuedAt, string Reason);
+readonly record struct Utterance(long Id, float[] Audio, long SpeechEnd, long QueuedAt, string Reason, long Start, long End);
 
 // PCM16 at 16 kHz. Keep callbacks independent of both inference and console I/O.
-sealed class SpeechGate(bool replay = false, bool shortPause = false, bool sensitive = false, Func<bool>? quicker = null)
+sealed class SpeechGate(bool replay = false, bool shortPause = false, bool sensitive = false, Func<bool>? quicker = null, bool connected = false)
 {
     const int FrameSize = 320; // 20 ms
     const int MinSpeechFrames = 6, QuietFrames = 22, PreRollFrames = 10;
@@ -28,7 +28,7 @@ sealed class SpeechGate(bool replay = false, bool shortPause = false, bool sensi
     readonly Queue<float> lead = new(PreRollFrames * FrameSize);
     readonly List<float> active = new(16000 * 12);
     int position, voiced, quiet;
-    long lastVoice, lastCallback, sequence, dropped;
+    long lastVoice, lastCallback, sequence, dropped, framed;
     public long Dropped => Interlocked.Read(ref dropped);
     public ChannelReader<Utterance> Reader => queue.Reader;
 
@@ -54,6 +54,7 @@ sealed class SpeechGate(bool replay = false, bool shortPause = false, bool sensi
 
     void OnFrame(long end)
     {
+        framed += FrameSize;
         double energy = 0;
         foreach (float sample in frame) energy += sample * sample;
         double rms = Math.Sqrt(energy / FrameSize);
@@ -62,7 +63,7 @@ sealed class SpeechGate(bool replay = false, bool shortPause = false, bool sensi
         {
             if (voiced == 0)
             {
-                quietLimit = !replay && (quicker?.Invoke() ?? shortPause) ? 16 : QuietFrames;
+                quietLimit = connected ? 39 : !replay && (quicker?.Invoke() ?? shortPause) ? 16 : QuietFrames;
                 active.AddRange(lead);
                 lead.Clear();
             }
@@ -83,18 +84,63 @@ sealed class SpeechGate(bool replay = false, bool shortPause = false, bool sensi
 
         active.AddRange(frame);
         if (quiet >= quietLimit) FinalizeClip("pause");
-        else if (active.Count >= 6 * 16000 && quiet >= 8) FinalizeClip("valley");
-        else if (active.Count >= 12 * 16000) FinalizeClip("limit");
+        else if (active.Count >= 6 * 16000 && quiet >= (connected ? 15 : 8)) FinalizeClip("valley");
+        else if (active.Count >= (connected ? 18 : 12) * 16000)
+        {
+            if (connected) SplitAtTrough(end);
+            else FinalizeClip("limit");
+        }
     }
 
-    void FinalizeClip(string reason)
+    // Inspect the preceding 2 s before committing a hard cut. Carry every
+    // sample on the far side into the next request. No repeat audio or text
+    // matching: intentional repetitions and names survive unchanged.
+    void SplitAtTrough(long end)
+    {
+        double best = double.MaxValue;
+        int split = active.Count;
+        for (int i = active.Count - 2 * 16000; i <= active.Count - 2 * FrameSize; i += FrameSize)
+        {
+            double power = 0;
+            for (int j = i - FrameSize; j < i + FrameSize; j++) power += active[j] * active[j];
+            if (power >= best || power > 2 * FrameSize * .008 * .008) continue;
+            best = power;
+            split = i;
+        }
+        if (split == active.Count) { FinalizeClip("limit"); return; }
+        // A trough may be followed by quiet only. In that case keep the
+        // regular boundary, without manufacturing a new utterance.
+        int tailVoice = 0, tailQuiet = 0;
+        for (int i = split; i < active.Count; i += FrameSize)
+        {
+            double power = 0;
+            for (int j = i; j < i + FrameSize; ++j) power += active[j] * active[j];
+            if (Math.Sqrt(power / FrameSize) >= (sensitive ? .0015 : .008)) { tailVoice++; tailQuiet = 0; }
+            else tailQuiet++;
+        }
+        if (tailVoice == 0 || tailVoice == voiced) { FinalizeClip("limit"); return; }
+        var tail = active.GetRange(split, active.Count - split);
+        active.RemoveRange(split, tail.Count);
+        long saved = lastVoice;
+        lastVoice = end - tail.Count * Stopwatch.Frequency / 16000;
+        voiced -= tailVoice;
+        FinalizeClip("limit", tail.Count);
+        lastVoice = saved;
+        active.AddRange(tail);
+        voiced = tailVoice;
+        quiet = tailQuiet;
+    }
+
+    void FinalizeClip(string reason, int retained = 0)
     {
         if (voiced >= (sensitive ? 4 : MinSpeechFrames) || continuation && voiced > 0)
         {
             long id = ++sequence;
             var audio = active.ToArray();
             if (reason == "limit") forced++;
-            if (!queue.Writer.TryWrite(new(id, audio, lastVoice, Stopwatch.GetTimestamp(), reason)))
+            long end = framed - retained;
+            if (!queue.Writer.TryWrite(new(id, audio, lastVoice, Stopwatch.GetTimestamp(), reason,
+                end - audio.Length, end)))
             {
                 droppedSamples += audio.Length;
                 Interlocked.Increment(ref dropped);
@@ -110,6 +156,35 @@ sealed class SpeechGate(bool replay = false, bool shortPause = false, bool sensi
         continuation = reason == "limit";
         active.Clear();
         quiet = voiced = 0;
+    }
+
+    // A loud sentence in a group must not mask a quiet one. Separate at
+    // sustained low energy only, retaining both pauses and PCM positions.
+    public static void BoostQuiet(float[] audio, bool grouped)
+    {
+        int start = 0, silence = 0;
+        void Boost(int end)
+        {
+            float peak = 0;
+            for (int i = start; i < end; i++) peak = Math.Max(peak, Math.Abs(audio[i]));
+            if (peak is > 0 and < .08f)
+            {
+                float gain = Math.Min(16, .12f / peak);
+                for (int i = start; i < end; i++) audio[i] *= gain;
+            }
+            start = end;
+        }
+        if (grouped)
+        {
+            for (int i = FrameSize; i <= audio.Length; i += FrameSize)
+            {
+                double power = 0;
+                for (int j = i - FrameSize; j < i; j++) power += audio[j] * audio[j];
+                silence = power < FrameSize * .0015 * .0015 ? silence + 1 : 0;
+                if (silence == 12) Boost(i);
+            }
+        }
+        Boost(audio.Length);
     }
 
     public long LastDropped { get; private set; }

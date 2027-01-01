@@ -32,7 +32,7 @@ sealed record Direction(string From, string To)
 }
 
 sealed record Caption(string Source, long Id, DateTime Time, string Original, string? Translation,
-    bool Final, long LatencyMs, StageTimes? Times = null, bool Transcript = false);
+    bool Final, long LatencyMs, StageTimes? Times = null, bool Transcript = false, long? StartSample = null, long? EndSample = null, string? Boundary = null);
 
 sealed record StageTimes(long Wait, long Queue, long Asr, long? Mt, long? SpeechEnd)
 {

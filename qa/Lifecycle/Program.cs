@@ -74,6 +74,7 @@ Console.WriteLine("PASS continuous dialog closes both inputs on failure and stop
 sealed class Session : IDisposable
 {
     public static int Loaded, Disposed;
+    public bool Connected { get; init; }
     public bool Sensitive { get; init; }
     public Func<bool>? Quicker { get; init; }
     public Action<Health>? Report { get; init; }

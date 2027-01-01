@@ -37,6 +37,8 @@
   </Border>
   <Border Grid.Row="1" Background="White" Padding="16,9,16,10">
    <StackPanel>
+    <TextBlock x:Name="ActivePair" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="#126E68"
+        ToolTip="Язык речи выбирается вручную. При смене языка нажмите Стоп, выберите новый язык и запустите снова."/>
     <Expander Header="Источник и языки" IsExpanded="True" x:Name="Options" ToolTip="Для смены источника, языка, моделей и режима нажмите «Стоп». Это создаст новый сеанс.">
      <ScrollViewer MaxHeight="340" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
       <StackPanel x:Name="Inputs" Margin="0,6,0,4">
@@ -85,6 +87,9 @@
        </ComboBox>
        <CheckBox x:Name="SpeechGpu" Content="Распознавание на GPU · Vulkan" Margin="0,6,0,0"
           ToolTip="Экспериментально, в том числе с OPUS. При ошибке распознавание повторится на CPU. Для перевода OPUS используется процессор."/>
+       <CheckBox x:Name="Connected" Content="Связный перевод · длиннее фразы, выше задержка" Margin="0,6,0,0"
+          Checked="GroupingChanged" Unchecked="GroupingChanged"
+          ToolTip="Для лекций. Собирает близкие реплики в общую группу. Ждёт до 780 мс тишины, при непрерывной речи до 18 с. Hy также получает предыдущую реплику как контекст."/>
        <CheckBox x:Name="Sensitive" Content="Улавливать тихую речь" Margin="0,6,0,0"
           ToolTip="Снижает порог громкости и усиливает тихие фрагменты. Шумы тоже могут попасть в распознавание."/>
       </StackPanel>

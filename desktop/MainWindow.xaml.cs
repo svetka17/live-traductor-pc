@@ -30,12 +30,18 @@ public partial class MainWindow : Window
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd, int id);
 
     sealed record Preferences(int From, int To, int Profile, bool Original, double Size, double Shade, int Color,
-        bool Pinned = false, int Acceleration = 0, bool ShortPause = false, bool SpeechGpu = false, bool Sensitive = false);
+        bool Pinned = false, int Acceleration = 0, bool ShortPause = false, bool SpeechGpu = false, bool Sensitive = false, bool Connected = false);
     sealed record HistoryLine(int Run, Caption Line)
     {
         public string Original => Line.Original;
         public string Result => Line.Translation ?? (Line.Final ? Line.Transcript ? "" : "Перевод не получен" : "Перевожу…");
-        public string Timing => Line.Times is not { } t ? "" :
+        public string Span => Line.StartSample is long a && Line.EndSample is long b
+            ? $"Звук {a/16000.0:F2}–{b/16000.0:F2} с · " + (Line.Boundary switch
+            {
+                "limit" => "принудительный разрез", "valley" => "внутренняя пауза",
+                "pause" => "пауза", "idle" => "нет пакетов", _ => "конец входа"
+            }) + Environment.NewLine : "";
+        public string Timing => Line.Times is not { } t ? "" : Span +
             (t.Wait < 0 ? "" : $"Пауза {t.Wait} · ") + (t.Queue < 0 ? "" : $"Очередь {t.Queue} · ") +
             $"Речь {t.Asr}" + (t.Mt is long mt ? $" · Перевод {mt}" : "") +
             (Line.LatencyMs < 0 ? "" : $" · Всего {Line.LatencyMs}") + " мс";
@@ -75,6 +81,7 @@ public partial class MainWindow : Window
         ShortPause.IsChecked = settings.ShortPause;
         SpeechGpu.IsChecked = settings.SpeechGpu;
         Sensitive.IsChecked = settings.Sensitive;
+        Connected.IsChecked = settings.Connected;
         initialized = true;
         ModeChanged(this, null!);
         Status.Text = "Выберите источник и нажмите «Старт».";
@@ -138,6 +145,8 @@ public partial class MainWindow : Window
         bool en = From.SelectedIndex == 2;
         if (!en && AsrProfile.SelectedIndex >= 2) AsrProfile.SelectedIndex = 0;
         ((ComboBoxItem)AsrProfile.Items[2]).IsEnabled = ((ComboBoxItem)AsrProfile.Items[3]).IsEnabled = en;
+        Connected.IsEnabled = !only;
+        GroupingChanged(this, e);
         To.IsEnabled = Swap.IsEnabled = ShowOriginal.IsEnabled = !only;
         AsrProfile.Visibility = only ? Visibility.Visible : Visibility.Collapsed;
         Profile.Visibility = only ? Visibility.Collapsed : Visibility.Visible;
@@ -148,6 +157,16 @@ public partial class MainWindow : Window
         ((ComboBoxItem)Profile.Items[3]).IsEnabled = ((ComboBoxItem)Profile.Items[4]).IsEnabled = english;
         ((ComboBoxItem)Profile.Items[1]).IsEnabled = ((ComboBoxItem)Profile.Items[2]).IsEnabled = opus;
         ProfileChanged(this, e);
+    }
+
+    void GroupingChanged(object sender, RoutedEventArgs e)
+    {
+        if (ShortPause == null) return;
+        ShortPause.IsEnabled = Connected.IsChecked != true || AsrOnly.IsChecked == true;
+        ShortPause.ToolTip = ShortPause.IsEnabled
+            ? "Со следующей фразы. Короткие паузы могут разделить предложение."
+            : "Связный перевод использует собственную паузу. Чтобы перейти на 320 мс, остановите сеанс и отключите его.";
+        ToolTipService.SetShowOnDisabled(ShortPause, true);
     }
 
     void ProfileChanged(object sender, RoutedEventArgs e)
@@ -361,7 +380,7 @@ public partial class MainWindow : Window
         {
             var prefs = new Preferences(From.SelectedIndex, To.SelectedIndex, Profile.SelectedIndex,
                 ShowOriginal.IsChecked == true, Size.Value, Shade.Value, ColorChoice.SelectedIndex,
-                Pin.IsChecked == true, Compute.SelectedIndex, ShortPause.IsChecked == true, SpeechGpu.IsChecked == true, Sensitive.IsChecked == true);
+                Pin.IsChecked == true, Compute.SelectedIndex, ShortPause.IsChecked == true, SpeechGpu.IsChecked == true, Sensitive.IsChecked == true, Connected.IsChecked == true);
             File.WriteAllText(SettingsPath, JsonSerializer.Serialize(prefs));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
@@ -407,9 +426,16 @@ public partial class MainWindow : Window
         ShowLine(test with { Id = 5, Translation = "Старый сеанс", Final = true }, generation - 1);
         if (overlay.Pair != ("Yes", "Да") || history.Count != 4) throw new InvalidOperationException();
         ClearClick(this, new RoutedEventArgs());
+        From.SelectedIndex = 2;
+        Profile.SelectedIndex = 4;
+        From.SelectedIndex = 0;
+        if (SelectedProfile() == "--tiny-en") throw new InvalidOperationException();
         Mode.SelectedIndex = 2;
         if (history.Count != 0 || Mic.Visibility != Visibility.Visible || run != null) throw new InvalidOperationException();
         Mode.SelectedIndex = 0;
+        Connected.IsChecked = true;
+        if (ShortPause.IsEnabled) throw new InvalidOperationException();
+        Connected.IsChecked = false;
         Inputs.IsEnabled = false;
         Ready("test");
         if (!Start.IsEnabled || !Start.Content.ToString()!.Contains("Пауза") ||

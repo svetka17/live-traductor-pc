@@ -10,6 +10,7 @@ sealed class GpuSpeech(string file, int threads, string language) : IRecognizer
     Process? worker;
     WhisperRecognizer? fallback;
     public bool OnCpu => fallback != null;
+    public bool AdapterReady { get; private set; }
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     delegate int DeviceCount();
@@ -38,6 +39,7 @@ sealed class GpuSpeech(string file, int threads, string language) : IRecognizer
         {
             if (model is not (ModelFiles.Base or ModelFiles.BaseEn or ModelFiles.Tiny or ModelFiles.TinyEn)) return 2;
             Direction.Name(lang);
+            if ((model == ModelFiles.BaseEn || model == ModelFiles.TinyEn) && lang != "en") return 2;
             using var input = new BinaryReader(Console.OpenStandardInput());
             using var output = new BinaryWriter(Console.OpenStandardOutput());
             RuntimeOptions.ForcedRuntimeLibrary = RuntimeLibrary.Vulkan;
@@ -55,6 +57,8 @@ sealed class GpuSpeech(string file, int threads, string language) : IRecognizer
                 checkedDevice = true;
                 var data = Encoding.UTF8.GetBytes(text);
                 output.Write(0x4C544153);
+                output.Write((byte)lang[0]);
+                output.Write((byte)lang[1]);
                 output.Write(data.Length);
                 output.Write(data);
                 output.Flush();
@@ -93,12 +97,14 @@ sealed class GpuSpeech(string file, int threads, string language) : IRecognizer
         pipe.Write(MemoryMarshal.AsBytes(samples.AsSpan()));
         pipe.Flush();
         var response = child.StandardOutput.BaseStream;
-        Span<byte> header = stackalloc byte[8];
+        Span<byte> header = stackalloc byte[10];
         response.ReadExactly(header);
-        int length = BitConverter.ToInt32(header[4..]);
+        if (header[4] != language[0] || header[5] != language[1]) throw new IOException();
+        int length = BitConverter.ToInt32(header[6..]);
         if (BitConverter.ToInt32(header) != 0x4C544153 || length is < 0 or > 65536) throw new IOException();
         var result = new byte[length];
         response.ReadExactly(result);
+        AdapterReady = true;
         return Encoding.UTF8.GetString(result);
     }
 

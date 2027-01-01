@@ -110,3 +110,62 @@ Check(continuous.Reader.TryRead(out var one) && one.Reason == "valley" &&
     continuous.Reader.TryRead(out var two) && two.Reason == "limit" &&
     continuous.Reader.TryRead(out var three) && three.Audio.Length == 640 &&
     continuous.Snapshot().Accepted == 920 * 320, "no lost short tail or duplication after hard cut");
+
+var linked = new SpeechGate(connected: true);
+linked.Push(Frames(50, speech), time);
+linked.Push(Frames(26, 0), time);
+linked.Push(Frames(60, speech), time);
+linked.Push(Frames(39, 0), time);
+Check(linked.Reader.TryRead(out var group) && group.Start == 0 && group.End == 175*320 &&
+    group.Reason == "pause" && linked.Reader.Count == 0, "one group across 520 ms with sample range");
+linked.Push(Frames(760, speech), time);
+linked.Complete();
+Check(linked.Reader.TryRead(out var lecture) && lecture.Start == group.End &&
+    lecture.End == lecture.Start + 760*320 && linked.Snapshot().Forced == 0, "15 s lecture is continuous");
+
+var longGate = new SpeechGate(connected: true);
+var stream = Frames(920, speech);
+Array.Clear(stream, 832*320, 4*320);
+longGate.Push(stream, time);
+longGate.Complete();
+Check(longGate.Reader.TryRead(out var left) && longGate.Reader.TryRead(out var right) &&
+    left.Reason == "limit" && left.End == right.Start && left.End == 833*320 && right.End == stream.Length &&
+    left.Audio.Concat(right.Audio).SequenceEqual(stream.Select(x => x/32768f)),
+    "cut at trough without loss, overlap or duplicates");
+if (args.Length == 1)
+{
+    var file = File.ReadAllBytes(args[0]);
+    var raw = MemoryMarshal.Cast<byte, short>(file.AsSpan(44));
+    foreach (var mode in new[] { false, true })
+    {
+        var input = new SpeechGate(replay: true, sensitive: true, connected: mode);
+        input.Push(raw, time);
+        input.Complete();
+        long last = 0;
+        while (input.Reader.TryRead(out var item))
+        {
+            Check(item.Start >= last && item.End - item.Start == item.Audio.Length, "monotonic fixture range");
+            Console.WriteLine($"linked={mode} id={item.Id} from={item.Start} to={item.End} reason={item.Reason}");
+            last = item.End;
+        }
+        var g = input.Snapshot();
+        Check(g.Forced == (mode ? 0 : 1) && g.Clips == (mode ? 3 : 5) &&
+            g.Accepted + g.Outside == g.Received + g.Padded && g.Dropped == 0, "Spanish lecture accounting");
+    }
+}
+
+var levels = new float[320*40];
+Array.Fill(levels,.9f,0,320*10);
+Array.Fill(levels,.01f,320*30,320*10);
+SpeechGate.BoostQuiet(levels,true);
+Check(levels[0]==.9f && levels[320*20]==0 && levels[^1]>.10f, "quiet voice inside loud group");
+foreach (string profile in new[]{"--base-en","--tiny-en"})
+{
+    foreach (bool translate in new[]{true,false})
+    {
+        try { Direction.Default.Validate(translate, profile); throw new Exception("Wrong ASR language accepted"); }
+        catch (InvalidDataException) { }
+        Direction.Parse("en-ru").Validate(translate, profile);
+    }
+}
+Console.WriteLine("PASS English-only language restrictions");

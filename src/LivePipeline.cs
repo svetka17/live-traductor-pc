@@ -7,7 +7,7 @@ static class LivePipeline
         CancellationToken endCapture = default, Action? fault = null, bool shortPause = false)
     {
         token.ThrowIfCancellationRequested();
-        var gate = new SpeechGate(kind == "replay", shortPause, session.Sensitive, session.Quicker);
+        var gate = new SpeechGate(kind == "replay", shortPause, session.Sensitive, session.Quicker, session.Connected);
         var packets = new PacketCounter();
         long empty = session.Empty, failed = session.Failures, done = session.Done, queueMs = 0;
         void Update(bool final = false)
@@ -45,18 +45,10 @@ static class LivePipeline
                 {
                     work.Token.ThrowIfCancellationRequested();
                     Interlocked.Exchange(ref queueMs, (long)Stopwatch.GetElapsedTime(clip.QueuedAt).TotalMilliseconds);
-                    Console.Error.WriteLine($"source={kind} pending={gate.Reader.Count} id={clip.Id} reason={clip.Reason} samples={clip.Audio.Length} duration_ms={clip.Audio.Length / 16}");
-                    if (session.Sensitive)
-                    {
-                        float peak = clip.Audio.Max(x => Math.Abs(x));
-                        if (peak is > 0 and < .08f)
-                        {
-                            float gain = Math.Min(16, .12f / peak);
-                            for (int i = 0; i < clip.Audio.Length; i++) clip.Audio[i] *= gain;
-                        }
-                    }
+                    Console.Error.WriteLine($"source={kind} pending={gate.Reader.Count} id={clip.Id} reason={clip.Reason} from_sample={clip.Start} to_sample={clip.End} samples={clip.Audio.Length} duration_ms={clip.Audio.Length / 16}");
+                    if (session.Sensitive) SpeechGate.BoostQuiet(clip.Audio, session.Connected);
                     await session.ProcessAsync(null, clip.Audio, work.Token, kind,
-                        kind == "replay" ? null : clip.SpeechEnd, clip.Id, clip.QueuedAt);
+                        kind == "replay" ? null : clip.SpeechEnd, clip.Id, clip.QueuedAt, clip);
                 }
             }
             catch (Exception) when (!work.IsCancellationRequested)
@@ -68,6 +60,7 @@ static class LivePipeline
         }
 
         if (warm) await session.WarmUpAsync(token);
+        session.ResetContext();
         var consumer = Task.Run(Consume);
         try
         {

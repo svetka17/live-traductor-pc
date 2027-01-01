@@ -63,7 +63,28 @@ sealed class HyTranslator : ITranslator
         }
     }
 
-    public async Task<string> TranslateAsync(string text, CancellationToken token)
+    public Task<string> TranslateAsync(string text, CancellationToken token) => Infer(text, null, token);
+
+    public async Task<string> TranslateCurrent(string text, string? previous, string? lastResult, CancellationToken token)
+    {
+        if (previous != null && lastResult != null && previous != text)
+        {
+            try
+            {
+                var result = await Infer(text, previous, token);
+                if (!result.Contains("[Source Text]", StringComparison.OrdinalIgnoreCase) &&
+                    !result.Contains("[Background Information]", StringComparison.OrdinalIgnoreCase) &&
+                    !result.Contains(lastResult.TrimEnd('.', '!', '?'), StringComparison.OrdinalIgnoreCase))
+                    return result;
+            }
+            catch (InvalidDataException) { }
+            token.ThrowIfCancellationRequested();
+            Console.Error.WriteLine("context_retry=1");
+        }
+        return await TranslateAsync(text, token);
+    }
+
+    async Task<string> Infer(string text, string? background, CancellationToken token)
     {
         // One turn of this GGUF's tokenizer.chat_template. This GGUF sets add_bos_token=false.
         if (text.Length > 400 || text.Contains("<｜"))
@@ -72,6 +93,15 @@ sealed class HyTranslator : ITranslator
         var prompt = $"<｜hy_begin▁of▁sentence｜><｜hy_User｜>Translate the following text into {target}. " +
             "Note that you should only output the translated result without any additional explanation:\n\n" +
             text + "<｜hy_Assistant｜>";
+        if (background != null)
+        {
+            // Hy-MT3 model card, Structured Data 2. Background is never part of
+            // the current caption and never shared between audio sources.
+            prompt = $"<｜hy_begin▁of▁sentence｜><｜hy_User｜>[Background Information]\n{background}\n\n" +
+                $"Please translate the following text into {target}, taking the provided background information into consideration. " +
+                "Translate only [Source Text]. Do not repeat the background or add facts or explanations.\n\n" +
+                $"[Source Text]\n{text}<｜hy_Assistant｜>";
+        }
         using var sampler = new GreedySamplingPipeline();
         var options = new InferenceParams { MaxTokens = 256, SamplingPipeline = sampler };
         var output = new StringBuilder();

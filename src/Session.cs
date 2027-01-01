@@ -1,7 +1,7 @@
 using System.Diagnostics;
 
 // One serial consumer owns the native contexts for the entire run.
-// Keep weights warm but never feed a previous utterance into the next prompt.
+// Only opt-in Hy translation can see the preceding successful source in this capture.
 sealed class Session : IDisposable
 {
     readonly IRecognizer? recognizer;
@@ -10,7 +10,7 @@ sealed class Session : IDisposable
     readonly int threads = Math.Clamp(Environment.ProcessorCount - 2, 1, 4);
     static string HyPath => Path.Combine(AppContext.BaseDirectory, "models", ModelFiles.Hy);
     public string SpeechBackend => recognizer is GpuSpeech gpu
-        ? gpu.OnCpu ? "ASR CPU (резерв)" : "ASR Vulkan (запрос)" : "ASR CPU";
+        ? gpu.OnCpu ? "ASR CPU (резерв)" : gpu.AdapterReady ? "ASR Vulkan · адаптер найден" : "ASR Vulkan (запрос)" : "ASR CPU";
     public string Backend => SpeechBackend + " · " + TranslationBackend;
     string TranslationBackend => translator switch
     {
@@ -24,6 +24,15 @@ sealed class Session : IDisposable
     readonly Direction direction;
     public Action<Caption>? Updated { get; init; }
     int count;
+    public bool Connected { get; init; }
+    string? previous, previousResult;
+    long? previousEnd, previousId;
+    public void ResetContext()
+    {
+        previous = previousResult = null;
+        previousEnd = previousId = null;
+    }
+
     public bool Sensitive { get; init; }
     public Func<bool>? Quicker { get; init; }
     public Action<Health>? Report { get; init; }
@@ -52,7 +61,7 @@ sealed class Session : IDisposable
                     : new HyTranslator(HyPath, threads, requestedGpu, direction);
         }
         catch { recognizer?.Dispose(); throw; }
-        Console.Error.WriteLine($"profile={profile} cpu_threads={threads} asr_load_ms={asrLoad} mt_load_ms={load.ElapsedMilliseconds - asrLoad}");
+        Console.Error.WriteLine($"profile={profile} source_lang={direction.From} target_lang={direction.To} cpu_threads={threads} asr_load_ms={asrLoad} mt_load_ms={load.ElapsedMilliseconds - asrLoad}");
     }
 
     public async Task WarmUpAsync(CancellationToken token)
@@ -91,9 +100,11 @@ sealed class Session : IDisposable
     }
 
     public async Task ProcessAsync(string? input, float[]? samples, CancellationToken token,
-        string source = "file", long? speechEnd = null, long? id = null, long? queuedAt = null)
+        string source = "file", long? speechEnd = null, long? id = null, long? queuedAt = null, Utterance? clip = null)
     {
         int i = ++count;
+        if (clip is { } part && (previousId + 1 != part.Id || part.Start - previousEnd > 3 * 16000))
+            ResetContext();
         long Age() => speechEnd.HasValue ? (long)Stopwatch.GetElapsedTime(speechEnd.Value).TotalMilliseconds : -1;
         var started = Stopwatch.GetTimestamp();
         var age = Age();
@@ -104,6 +115,7 @@ sealed class Session : IDisposable
         long asr = timer.ElapsedMilliseconds;
         if (text.Length == 0)
         {
+            ResetContext();
             Interlocked.Increment(ref Empty);
             Console.Error.WriteLine($"source={source} id={id ?? i} run={i} no_speech=1 asr_ms={asr}");
             return;
@@ -112,7 +124,8 @@ sealed class Session : IDisposable
         var time = DateTime.Now;
         if (speechEnd.HasValue) time = time.AddMilliseconds(-Age());
         var stages = StageTimes.Measure(speechEnd, queuedAt, started, asr);
-        var caption = new Caption(source, id ?? i, time, text, null, translator == null, Age(), stages, Transcript: translator == null);
+        var caption = new Caption(source, id ?? i, time, text, null, translator == null, Age(), stages, Transcript: translator == null,
+            StartSample: clip?.Start, EndSample: clip?.End, Boundary: clip?.Reason);
         Updated?.Invoke(caption);
         if (Updated == null)
         {
@@ -123,9 +136,21 @@ sealed class Session : IDisposable
         if (translator != null)
         {
             string translated;
-            try { translated = await translator.TranslateAsync(text, token); }
+            try
+            {
+                if (Connected && translator is HyTranslator hy)
+                {
+                    translated = await hy.TranslateCurrent(text, previous, previousResult, token);
+                    previous = text.Length <= 200 ? text : null;
+                    previousResult = previous == null ? null : translated;
+                    previousId = id;
+                    previousEnd = clip?.End;
+                }
+                else translated = await translator.TranslateAsync(text, token);
+            }
             catch (InvalidDataException) when (id.HasValue && Updated != null)
             {
+                ResetContext();
                 Interlocked.Increment(ref Failures);
                 Console.Error.WriteLine($"source={source} id={id} mt_failed=1");
                 Updated(caption with { Final = true, LatencyMs = Age() });
