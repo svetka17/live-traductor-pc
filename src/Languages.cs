@@ -21,12 +21,12 @@ sealed record Direction(string From, string To)
     public void Validate(bool translate, string profile)
     {
         Name(From);
-        if (profile is "--base-en" or "--tiny-en" && From != "en")
+        if ((profile is "--base-en" or "--tiny-en" || profile.StartsWith("--small-en", StringComparison.Ordinal)) && From != "en")
             throw new InvalidDataException("Модель .en распознаёт только английскую речь.");
         if (!translate) return;
         Name(To);
         if (From == To) throw new InvalidDataException("Выберите разные языки или включите только расшифровку.");
-        if ((profile is "--opus" or "--tiny" or "--base-en" or "--tiny-en") && !(From is "es" or "en" && To == "ru"))
+        if ((profile is "--opus" or "--tiny" or "--base-en" or "--tiny-en" or "--small" or "--small-en") && !(From is "es" or "en" && To == "ru"))
             throw new InvalidDataException("OPUS поддерживает ES → RU и EN → RU. Выберите Hy-MT3.");
     }
 }

@@ -11,3 +11,5 @@ opus-en/source.spm https://huggingface.co/Xenova/opus-mt-en-ru/resolve/e050376e9
 opus-en/vocab.json https://huggingface.co/Xenova/opus-mt-en-ru/resolve/e050376e960175e8ddc5cff85025dc8436cddd68/vocab.json 5cf0d95d930d8d3e783c9e2f46a72f08b43a18060dab4ddefbcb66a733efedcb
 opus-en/encoder_model_quantized.onnx https://huggingface.co/Xenova/opus-mt-en-ru/resolve/e050376e960175e8ddc5cff85025dc8436cddd68/onnx/encoder_model_quantized.onnx 97f28d8295d231b7da721ded06fa8c034787df2122cd8f85b904abdc4d15bd53
 opus-en/decoder_model_quantized.onnx https://huggingface.co/Xenova/opus-mt-en-ru/resolve/e050376e960175e8ddc5cff85025dc8436cddd68/onnx/decoder_model_quantized.onnx 7e4e602c31130176b086cd4bf31d6d08d44a6a367617e910870e0ea3e5408574
+ggml-small-q5_1.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb
+ggml-small.en-q5_1.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.en-q5_1.bin bfdff4894dcb76bbf647d56263ea2a96645423f1669176f4844a1bf8e478ad30

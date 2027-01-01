@@ -37,9 +37,9 @@ sealed class GpuSpeech(string file, int threads, string language) : IRecognizer
     {
         try
         {
-            if (model is not (ModelFiles.Base or ModelFiles.BaseEn or ModelFiles.Tiny or ModelFiles.TinyEn)) return 2;
+            if (model is not (ModelFiles.Base or ModelFiles.BaseEn or ModelFiles.Tiny or ModelFiles.TinyEn or ModelFiles.Small or ModelFiles.SmallEn)) return 2;
             Direction.Name(lang);
-            if ((model == ModelFiles.BaseEn || model == ModelFiles.TinyEn) && lang != "en") return 2;
+            if ((model is ModelFiles.BaseEn or ModelFiles.TinyEn or ModelFiles.SmallEn) && lang != "en") return 2;
             using var input = new BinaryReader(Console.OpenStandardInput());
             using var output = new BinaryWriter(Console.OpenStandardOutput());
             RuntimeOptions.ForcedRuntimeLibrary = RuntimeLibrary.Vulkan;

@@ -1,9 +1,37 @@
 using LiveTraductor.Desktop;
 
+if (args is ["--asr-worker", var file, var code])
+{
+    Environment.ExitCode = GpuSpeech.Serve(file, code);
+    return;
+}
+foreach (var (model, lang) in new[] { (ModelFiles.Small, "es"), (ModelFiles.SmallEn, "en") })
+{
+    using var engine = new GpuSpeech(model, 2, lang);
+    float[] pcm = [0, .01f, 0];
+    WhisperRecognizer.Calls.Clear();
+    for (int i = 0; i < 2; i++) await engine.RecognizeAsync(pcm, () => { }, default);
+    if (!engine.OnCpu || engine.AdapterReady || WhisperRecognizer.Calls.Count != 2 ||
+        WhisperRecognizer.Calls.Any(x => x != (model, lang, pcm))) throw new Exception("Fallback lost input");
+}
+Console.WriteLine("PASS simulated worker failure, CPU receives same Small model, language and samples twice");
 var names = ModelFiles.Required("--base-en", true, true, "en").ToArray();
 if (names.Length != 5 || names[0] != ModelFiles.BaseEn ||
     ModelFiles.Required("--tiny", true, false, "en").Single() != ModelFiles.Tiny)
     throw new Exception("Wrong model set");
+foreach (string profile in new[] { "--small", "--small-en", "--small-hy", "--small-en-hy", "--small-hy-auto", "--small-en-hy-vulkan" })
+{
+    string speech = profile.StartsWith("--small-en") ? ModelFiles.SmallEn : ModelFiles.Small;
+    if (ModelFiles.Required(profile, true, false, "en").Single() != speech) throw new Exception(profile);
+    foreach (var lang in speech == ModelFiles.Small ? new[]{"es","en"} : new[]{"en"})
+    {
+        var set = ModelFiles.Required(profile, true, true, lang).ToArray();
+        var folderName = lang == "en" ? "opus-en/" : "opus/";
+        if (set[0] != speech || (profile.Contains("-hy") ? set.Length != 2 || set[1] != ModelFiles.Hy
+            : set.Length != 5 || !set.Skip(1).All(x => x.StartsWith(folderName)))) throw new Exception(profile);
+    }
+}
+Console.WriteLine("PASS Small ASR-only, OPUS and Hy combinations");
 var progress = new Progress<string>();
 var folder = Directory.CreateTempSubdirectory("Модели с пробелами ");
 try

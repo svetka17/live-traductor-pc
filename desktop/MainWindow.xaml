@@ -72,12 +72,18 @@
         <ComboBoxItem>Tiny + OPUS · быстрее, возможны ошибки</ComboBoxItem>
         <ComboBoxItem>Base.en + OPUS · только EN → RU</ComboBoxItem>
         <ComboBoxItem>Tiny.en + OPUS · только EN → RU</ComboBoxItem>
+        <ComboBoxItem>Small + OPUS · ES/EN → RU · тест</ComboBoxItem>
+        <ComboBoxItem>Small.en + OPUS · EN → RU · тест</ComboBoxItem>
+        <ComboBoxItem>Small + Hy-MT3 · все пары · тест</ComboBoxItem>
+        <ComboBoxItem>Small.en + Hy-MT3 · из EN · тест</ComboBoxItem>
        </ComboBox>
-       <ComboBox x:Name="AsrProfile" SelectedIndex="0" Visibility="Collapsed" AutomationProperties.Name="Распознавание">
+       <ComboBox x:Name="AsrProfile" SelectionChanged="ProfileChanged" SelectedIndex="0" Visibility="Collapsed" AutomationProperties.Name="Распознавание">
         <ComboBoxItem>Whisper Base</ComboBoxItem>
         <ComboBoxItem>Whisper Tiny · быстрее, возможны ошибки</ComboBoxItem>
         <ComboBoxItem>Whisper Base.en · английский</ComboBoxItem>
         <ComboBoxItem>Whisper Tiny.en · английский</ComboBoxItem>
+        <ComboBoxItem>Whisper Small · тест</ComboBoxItem>
+        <ComboBoxItem>Whisper Small.en · английский · тест</ComboBoxItem>
        </ComboBox>
        <ComboBox x:Name="Compute" SelectedIndex="0" Margin="0,5,0,0" AutomationProperties.Name="Ускорение Hy"
          ToolTip="Только перевод Hy. Авто проверяет наличие Vulkan в Windows. При смене CPU на GPU перезапустите программу.">
@@ -87,9 +93,8 @@
        </ComboBox>
        <CheckBox x:Name="SpeechGpu" Content="Распознавание на GPU · Vulkan" Margin="0,6,0,0"
           ToolTip="Экспериментально, в том числе с OPUS. При ошибке распознавание повторится на CPU. Для перевода OPUS используется процессор."/>
-       <CheckBox x:Name="Connected" Content="Связный перевод · длиннее фразы, выше задержка" Margin="0,6,0,0"
-          Checked="GroupingChanged" Unchecked="GroupingChanged"
-          ToolTip="Для лекций. Собирает близкие реплики в общую группу. Ждёт до 780 мс тишины, при непрерывной речи до 18 с. Hy также получает предыдущую реплику как контекст."/>
+       <CheckBox x:Name="Connected" Content="Контекст Hy · предыдущая реплика" Margin="0,6,0,0"
+          ToolTip="Hy получает предыдущий оригинал как подсказку. Фразы остаются короткими. Перевод может занять дольше. OPUS работает без контекста."/>
        <CheckBox x:Name="Sensitive" Content="Улавливать тихую речь" Margin="0,6,0,0"
           ToolTip="Снижает порог громкости и усиливает тихие фрагменты. Шумы тоже могут попасть в распознавание."/>
       </StackPanel>

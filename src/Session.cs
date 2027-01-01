@@ -40,7 +40,8 @@ sealed class Session : IDisposable
         direction = languages ?? Direction.Default;
         direction.Validate(translate, profile);
         total = clock;
-        requestedGpu = profile == "--vulkan" || profile == "--auto" && OperatingSystem.IsWindows()
+        requestedGpu = profile.EndsWith("-vulkan", StringComparison.Ordinal) ||
+            profile.EndsWith("-auto", StringComparison.Ordinal) && OperatingSystem.IsWindows()
             && File.Exists(Path.Combine(Environment.SystemDirectory, "vulkan-1.dll"));
         var root = Path.Combine(AppContext.BaseDirectory, "models");
         ModelFiles.Check(root, profile, audio, translate, direction.From);
@@ -134,7 +135,7 @@ sealed class Session : IDisposable
             string translated;
             try
             {
-                string sourceText = Connected ? Lecture.ForTranslation(text) : text;
+                string sourceText = Connected && translator is HyTranslator ? Lecture.ForTranslation(text) : text;
                 if (Connected && translator is HyTranslator hy)
                 {
                     var prior = context.Previous(clip, speechEnd);

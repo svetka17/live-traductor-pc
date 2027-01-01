@@ -9,5 +9,8 @@
     <Compile Include="../../src/ModelFiles.cs" Link="ModelFiles.cs" />
     <Compile Include="../../desktop/Installer.cs" Link="Installer.cs" />
     <EmbeddedResource Include="../../desktop/models.txt" LogicalName="PinnedModels" />
+    <Compile Include="../../src/Languages.cs" Link="Languages.cs" />
+    <Compile Include="../../src/GpuSpeech.cs" Link="GpuSpeech.cs" />
+    <PackageReference Include="Whisper.net" Version="1.9.6" />
   </ItemGroup>
 </Project>

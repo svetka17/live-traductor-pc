@@ -40,6 +40,8 @@ jobs:
           if ($process.ExitCode) { throw "GUI smoke test failed ($($process.ExitCode))" }
       - name: Check speech boundaries and bounded queue
         run: dotnet run --project qa/Audio -c Release
+      - name: Test pinned profiles without downloads
+        run: dotnet run --project qa/Installer -c Release
       - name: Check dialog lifecycle with controlled inputs
         run: dotnet run --project qa/Lifecycle -c Release
       - name: Publish and test without weights
@@ -65,7 +67,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python qa/fixtures.py artifacts/stream-es.wav es
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          dotnet run --project qa/Audio -c Release -- artifacts/stream-es.wav
+          python qa/fixtures.py artifacts/control-es.wav es --clear
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --project qa/Audio -c Release -- artifacts/stream-es.wav artifacts/stream.wav artifacts/control-es.wav
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet build qa/Conversation -c Release
       - name: Download and verify models only on explicit manual request

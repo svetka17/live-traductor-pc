@@ -11,7 +11,9 @@ try
     bool gpu = args is ["--asr-gpu", ..];
     if (gpu) args = args[1..];
     var profile = "--hy";
-    if (args is ["--opus" or "--tiny" or "--base-en" or "--tiny-en" or "--hy" or "--vulkan" or "--auto", ..])
+    if (args is ["--opus" or "--tiny" or "--base-en" or "--tiny-en" or "--small" or "--small-en"
+        or "--small-hy" or "--small-en-hy" or "--small-hy-auto" or "--small-en-hy-auto"
+        or "--small-hy-vulkan" or "--small-en-hy-vulkan" or "--hy" or "--vulkan" or "--auto", ..])
     {
         profile = args[0];
         args = args[1..];
@@ -90,7 +92,7 @@ try
         Console.WriteLine("После профиля можно задать --pair es-ru, en-ru, ru-es, ru-en, es-en или en-es.");
         Console.WriteLine("LiveTraductor [PROFILE] [--pair es-ru] [--quiet] [--connected] (--live (loopback | mic) (default | ID) [seconds] | --replay FILE | --paced FILE) [--transcribe]");
         Console.WriteLine("LiveTraductor --devices | --probe (loopback | mic) (default | ID) [seconds]");
-        Console.WriteLine("LiveTraductor [--asr-gpu] [--hy | --base-en | --tiny-en | --opus | --tiny | --vulkan | --auto] [--session | --wav-session | --text \"Buenos días\" | --wav FILE [--transcribe]] [--repeat N]");
+        Console.WriteLine("LiveTraductor [--asr-gpu] [--hy | --base-en | --tiny-en | --small | --small-en | --small-hy | --small-en-hy | --opus | --tiny | --vulkan | --auto] [--session | --wav-session | --text \"Buenos días\" | --wav FILE [--transcribe]] [--repeat N]");
         return 0;
     }
     bool wav = args is ["--wav", _] or ["--wav", _, "--transcribe"];

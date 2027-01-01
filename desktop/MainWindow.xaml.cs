@@ -15,7 +15,8 @@ namespace LiveTraductor.Desktop;
 public partial class MainWindow : Window
 {
     static readonly string[] Codes = ["es", "ru", "en"];
-    static readonly string[] Profiles = ["--hy", "--opus", "--tiny", "--base-en", "--tiny-en"];
+    static readonly string[] Profiles = ["--hy", "--opus", "--tiny", "--base-en", "--tiny-en",
+        "--small", "--small-en", "--small-hy", "--small-en-hy"];
     static readonly string SettingsPath = Path.Combine(AppContext.BaseDirectory, "settings.json");
     readonly bool smoke = Environment.GetCommandLineArgs().Contains("--ui-smoke");
     readonly ObservableCollection<HistoryLine> history = [];
@@ -74,7 +75,7 @@ public partial class MainWindow : Window
         From.SelectedIndex = Math.Clamp(settings.From, 0, 2);
         To.SelectedIndex = Math.Clamp(settings.To, 0, 2);
         if (To.SelectedIndex == From.SelectedIndex) To.SelectedIndex = (From.SelectedIndex + 1) % 3;
-        Profile.SelectedIndex = Math.Clamp(settings.Profile, 0, Profiles.Length - 1);
+        Profile.SelectedIndex = Math.Clamp(settings.Profile, -1, Profiles.Length - 1);
         ShowOriginal.IsChecked = settings.Original;
         Size.Value = settings.Size;
         Shade.Value = settings.Shade;
@@ -87,7 +88,7 @@ public partial class MainWindow : Window
         Connected.IsChecked = settings.Connected;
         initialized = true;
         ModeChanged(this, null!);
-        Status.Text = "Выберите источник и нажмите «Старт».";
+        Status.Text = HasProfile ? "Выберите источник и нажмите «Старт»." : PickProfile;
     }
 
     async void LoadedPanel(object sender, RoutedEventArgs e)
@@ -144,57 +145,67 @@ public partial class MainWindow : Window
         if (!initialized) return;
         bool only = AsrOnly.IsChecked == true;
         if (only && AsrProfile.Visibility != Visibility.Visible)
-            AsrProfile.SelectedIndex = Math.Max(0, Profile.SelectedIndex - 1);
+            AsrProfile.SelectedIndex = Profile.SelectedIndex switch
+            {
+                0 or 1 => 0, 2 => 1, 3 => 2, 4 => 3, 5 or 7 => 4, 6 or 8 => 5, _ => -1
+            };
         bool en = From.SelectedIndex == 2;
-        if (!en && AsrProfile.SelectedIndex >= 2) AsrProfile.SelectedIndex = 0;
-        ((ComboBoxItem)AsrProfile.Items[2]).IsEnabled = ((ComboBoxItem)AsrProfile.Items[3]).IsEnabled = en;
-        Connected.IsEnabled = !only;
-        GroupingChanged(this, e);
+        foreach (int i in new[] { 2, 3, 5 }) ((ComboBoxItem)AsrProfile.Items[i]).IsEnabled = en;
+        if (!en && AsrProfile.SelectedIndex is 2 or 3 or 5) AsrProfile.SelectedIndex = -1;
         To.IsEnabled = Swap.IsEnabled = ShowOriginal.IsEnabled = !only;
         AsrProfile.Visibility = only ? Visibility.Visible : Visibility.Collapsed;
         Profile.Visibility = only ? Visibility.Collapsed : Visibility.Visible;
         if (run == null && last?.Transcript != only) { last = null; UpdateOverlay(); }
         bool opus = Mode.SelectedIndex != 2 && From.SelectedIndex is 0 or 2 && To.SelectedIndex == 1;
         bool english = opus && From.SelectedIndex == 2;
-        if (!opus || !english && Profile.SelectedIndex >= 3) Profile.SelectedIndex = 0;
-        ((ComboBoxItem)Profile.Items[3]).IsEnabled = ((ComboBoxItem)Profile.Items[4]).IsEnabled = english;
-        ((ComboBoxItem)Profile.Items[1]).IsEnabled = ((ComboBoxItem)Profile.Items[2]).IsEnabled = opus;
+        foreach (int i in new[] { 1, 2, 5 }) ((ComboBoxItem)Profile.Items[i]).IsEnabled = opus;
+        foreach (int i in new[] { 3, 4, 6 }) ((ComboBoxItem)Profile.Items[i]).IsEnabled = english;
+        ((ComboBoxItem)Profile.Items[8]).IsEnabled = en && Mode.SelectedIndex != 2;
+        if (Profile.SelectedItem is ComboBoxItem { IsEnabled: false }) Profile.SelectedIndex = -1;
         ProfileChanged(this, e);
     }
 
-    void GroupingChanged(object sender, RoutedEventArgs e)
-    {
-        if (ShortPause == null) return;
-        ShortPause.IsEnabled = Connected.IsChecked != true || AsrOnly.IsChecked == true;
-        ShortPause.ToolTip = ShortPause.IsEnabled
-            ? "Со следующей фразы. Короткие паузы могут разделить предложение."
-            : "Связный перевод использует собственную паузу. Чтобы перейти на 320 мс, остановите сеанс и отключите его.";
-        ToolTipService.SetShowOnDisabled(ShortPause, true);
-    }
+    bool HasProfile => (AsrOnly.IsChecked == true ? AsrProfile : Profile).SelectedIndex >= 0;
+    const string PickProfile = "Выберите модель для текущей языковой пары и режима.";
 
     void ProfileChanged(object sender, RoutedEventArgs e)
     {
         if (!initialized) return;
-        Compute.Visibility = Profile.SelectedIndex == 0 && AsrOnly.IsChecked != true
+        Compute.Visibility = Connected.Visibility = Profile.SelectedIndex is 0 or 7 or 8 && AsrOnly.IsChecked != true
             ? Visibility.Visible : Visibility.Collapsed;
+        if (!HasProfile) Status.Text = PickProfile;
+        else if (Status.Text == PickProfile) Status.Text = "Модель выбрана.";
     }
 
     void PinChanged(object sender, RoutedEventArgs e) => Topmost = Pin.IsChecked == true;
 
     string SelectedProfile()
     {
-        if (AsrOnly.IsChecked == true) return AsrProfile.SelectedIndex switch { 1 => "--tiny", 2 => "--base-en", 3 => "--tiny-en", _ => "--hy" };
-        return Profile.SelectedIndex == 0
-            ? Compute.SelectedIndex switch { 1 => "--auto", 2 => "--vulkan", _ => "--hy" }
-            : Profiles[Profile.SelectedIndex];
+        if (!HasProfile) throw new InvalidDataException(PickProfile);
+        if (AsrOnly.IsChecked == true) return AsrProfile.SelectedIndex switch
+        {
+            1 => "--tiny", 2 => "--base-en", 3 => "--tiny-en", 4 => "--small", 5 => "--small-en", _ => "--hy"
+        };
+        string name = Profiles[Profile.SelectedIndex];
+        if (ModelFiles.IsOpus(name) || Compute.SelectedIndex == 0) return name;
+        if (name == "--hy") return Compute.SelectedIndex == 1 ? "--auto" : "--vulkan";
+        return name + (Compute.SelectedIndex == 1 ? "-auto" : "-vulkan");
     }
 
     string DownloadProfile()
     {
-        if (AsrOnly.IsChecked == true) return AsrProfile.SelectedIndex switch { 1 => "TinyAsr", 2 => "EnglishBaseAsr", 3 => "EnglishTinyAsr", _ => "BaseAsr" };
-        if (Profile.SelectedIndex == 0) return "Hy";
-        if (Profile.SelectedIndex >= 3) return Profile.SelectedIndex == 3 ? "EnglishBase" : "EnglishTiny";
-        return (Profile.SelectedIndex == 1 ? "Opus" : "Tiny") + (From.SelectedIndex == 2 ? "En" : "");
+        if (AsrOnly.IsChecked == true) return AsrProfile.SelectedIndex switch
+        {
+            1 => "TinyAsr", 2 => "EnglishBaseAsr", 3 => "EnglishTinyAsr",
+            4 => "SmallAsr", 5 => "EnglishSmallAsr", _ => "BaseAsr"
+        };
+        string suffix = From.SelectedIndex == 2 ? "En" : "";
+        return Profile.SelectedIndex switch
+        {
+            0 => "Hy", 1 => "Opus" + suffix, 2 => "Tiny" + suffix, 3 => "EnglishBase",
+            4 => "EnglishTiny", 5 => "Small" + suffix, 6 => "EnglishSmall",
+            7 => "SmallHy", 8 => "EnglishSmallHy", _ => throw new InvalidDataException(PickProfile)
+        };
     }
 
     void SwapClick(object sender, RoutedEventArgs e) =>
@@ -205,6 +216,7 @@ public partial class MainWindow : Window
     {
         if (download != null) { download.Cancel(); return; }
         if (run != null || readingDevices) return;
+        if (!HasProfile) { ShowState(PickProfile); return; }
         var folder = Path.Combine(AppContext.BaseDirectory, "models");
         var files = ModelFiles.Required(SelectedProfile(), true, AsrOnly.IsChecked != true, Codes[From.SelectedIndex]).ToArray();
         var missing = files.Where(f => !File.Exists(Path.Combine(folder, f))).Sum(ModelFiles.Size);
@@ -436,12 +448,33 @@ public partial class MainWindow : Window
         From.SelectedIndex = 2;
         Profile.SelectedIndex = 4;
         From.SelectedIndex = 0;
-        if (SelectedProfile() == "--tiny-en") throw new InvalidOperationException();
+        if (HasProfile) throw new InvalidOperationException();
+        Profile.SelectedIndex = 5;
+        if (SelectedProfile() != "--small" || DownloadProfile() != "Small" || Connected.IsVisible)
+            throw new InvalidOperationException();
+        From.SelectedIndex = 2;
+        if (DownloadProfile() != "SmallEn") throw new InvalidOperationException();
+        Profile.SelectedIndex = 6;
+        if (DownloadProfile() != "EnglishSmall") throw new InvalidOperationException();
+        AsrOnly.IsChecked = true;
+        if (SelectedProfile() != "--small-en" || DownloadProfile() != "EnglishSmallAsr")
+            throw new InvalidOperationException();
+        AsrOnly.IsChecked = false;
+        Profile.SelectedIndex = 8;
+        Compute.SelectedIndex = 2;
+        if (SelectedProfile() != "--small-en-hy-vulkan" || DownloadProfile() != "EnglishSmallHy" ||
+            Connected.Visibility != Visibility.Visible) throw new InvalidOperationException();
+        From.SelectedIndex = 0;
+        if (HasProfile) throw new InvalidOperationException();
+        Profile.SelectedIndex = 7;
+        Compute.SelectedIndex = 1;
+        if (SelectedProfile() != "--small-hy-auto" || DownloadProfile() != "SmallHy") throw new InvalidOperationException();
+        Compute.SelectedIndex = 0;
         Mode.SelectedIndex = 2;
         if (history.Count != 0 || Mic.Visibility != Visibility.Visible || run != null) throw new InvalidOperationException();
         Mode.SelectedIndex = 0;
         Connected.IsChecked = true;
-        if (ShortPause.IsEnabled) throw new InvalidOperationException();
+        if (!ShortPause.IsEnabled) throw new InvalidOperationException();
         Connected.IsChecked = false;
         Inputs.IsEnabled = false;
         Ready("test");
@@ -450,6 +483,9 @@ public partial class MainWindow : Window
             throw new InvalidOperationException();
         Finish("");
         if (!Start.Content.ToString()!.Contains("Старт") || !Profile.IsEnabled) throw new InvalidOperationException();
+        ShowHealth(new Health("replay", default(GateStats) with { Pending = 5 }, 0, 0, 0, 0, 0, 0, "test", 0));
+        ShowHealth(flows["replay"] with { Gate = default, Done = 6 });
+        if (!FlowInfo.Text.Contains("очередь 0") || !FlowInfo.Text.Contains("готово 6")) throw new InvalidOperationException();
         if (fixture == null) return;
         Mode.SelectedIndex = 3;
         From.SelectedIndex = mode == null ? 0 : 2;
@@ -470,6 +506,7 @@ public partial class MainWindow : Window
         await LaunchAsync(new ConversationOptions("replay", fixture, "", SelectedProfile(),
             new Direction(Codes[From.SelectedIndex], "ru"), only, false, SpeechGpu: SpeechGpu.IsChecked == true));
         if (history.Count != 1 || !history[0].Line.Final || run != null) throw new InvalidOperationException();
+        if (flows["replay"].Done != 1 || flows["replay"].Gate.Pending != 0) throw new InvalidOperationException();
         var final = history[0].Line;
         if (only)
         {

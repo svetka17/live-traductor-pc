@@ -3,13 +3,17 @@ static class ModelFiles
 {
     public const string Base = "ggml-base.bin", Tiny = "ggml-tiny.bin", Hy = "Hy-MT3-1.8B-Q4_K_M.gguf";
     public const string BaseEn = "ggml-base.en.bin", TinyEn = "ggml-tiny.en.bin";
+    public const string Small = "ggml-small-q5_1.bin", SmallEn = "ggml-small.en-q5_1.bin";
     public static string SpeechModel(string profile) => profile switch
     {
+        "--small" or "--small-hy" or "--small-hy-auto" or "--small-hy-vulkan" => Small,
+        "--small-en" or "--small-en-hy" or "--small-en-hy-auto" or "--small-en-hy-vulkan" => SmallEn,
         "--tiny" => Tiny, "--tiny-en" => TinyEn, "--base-en" => BaseEn, _ => Base
     };
-    public static bool IsOpus(string profile) => profile is "--tiny" or "--opus" or "--tiny-en" or "--base-en";
+    public static bool IsOpus(string profile) => profile is "--tiny" or "--opus" or "--tiny-en" or "--base-en" or "--small" or "--small-en";
     static readonly Dictionary<string, long> Sizes = new()
     {
+        [Small] = 190085487, [SmallEn] = 190098681,
         [BaseEn] = 147964211, [TinyEn] = 77704715,
         [Base] = 147951465, [Tiny] = 77691713, [Hy] = 1348432160,
         ["opus/source.spm"] = 829382, ["opus/vocab.json"] = 2746317,

@@ -2,7 +2,8 @@
 from pathlib import Path
 import re, statistics, subprocess, sys, wave
 from fixtures import EN, ES
-from meaning import check, defects
+from meaning import check
+from reference import probes
 
 exe = Path(sys.argv[1]).resolve(strict=True)
 directory = Path(sys.argv[2])
@@ -17,6 +18,8 @@ def run(lang, profile, linked, audio):
     if audio:
         path = directory / ('stream-es.wav' if lang=='es' else 'stream.wav')
         args.extend(['--paced',path])
+        if "--asr-gpu" in sys.argv:
+            args.insert(1, "--asr-gpu")
         data = None
     else:
         args.append('--session')
@@ -58,11 +61,15 @@ def run(lang, profile, linked, audio):
 
 
 for language in ['es','en']:
-    for engine in ['--opus','--hy']:
+    engines = ["--opus", "--hy"]
+    if "--small" in sys.argv:
+        engines += ["--small"] + (["--small-en"] if language == "en" else [])
+    for engine in engines:
         for connected in ([False,True] if engine=="--hy" else [False]):
-            run(language,engine,connected,False)
+            if engine in ("--opus", "--hy"):
+                run(language,engine,connected,False)
             # The plain English OPUS WAV is already covered by continuous.py.
-            if (language,engine,connected)!=('en','--opus',False):
+            if "--small" in sys.argv or (language,engine,connected)!=('en','--opus',False):
                 run(language,engine,connected,True)
 # Technical questions use new, fictional input. Human review still needed
 # for pronouns and causal links, even if the checks below find no issues.
@@ -80,17 +87,7 @@ for lang, lines in [
             if ("sql server" not in ru[0].lower() or "?" not in ru[1] or ru[0].rstrip(".") in ru[1]
                 or not re.search(r"не удал\w* (?:эти )?сообщени",ru[2].lower())):
                 issues.append("technical_question")
-# Isolate lexical vs numeric input and added location without prior context.
-for profile in ("--opus", "--hy"):
-    for text in ("There are seventeen files and seven users", "There are 17 files and 7 users."):
-        p = subprocess.run([exe,profile,"--pair","en-ru","--session"],input=text+"\n",
-                           encoding="utf8",capture_output=True,timeout=240,check=True)
-        ru = [s[4:] for s in p.stdout.splitlines() if s.startswith("RU  ")]
-        assert len(ru)==1 and ru[0] and text not in p.stderr
-        flags = [x for x in defects("en",ru[0],True) if x in
-                 ("files","users","extra_fact","repeat_files","repeat_users")]
-        issues.extend(flags)
-        print("REFERENCE",profile,text,ru[0],flags,flush=True)
+issues.extend(probes(exe))
 print("REVIEW",len(issues),"semantic flags", sorted(set(issues)))
 if '--strict' in sys.argv and issues:
     raise SystemExit(1)

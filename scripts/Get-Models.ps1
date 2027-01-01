@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$AppDir,
-    [ValidateSet('Hy', 'Opus', 'Tiny', 'OpusEn', 'TinyEn', 'BaseAsr', 'TinyAsr', 'EnglishBase', 'EnglishTiny', 'EnglishBaseAsr', 'EnglishTinyAsr', 'All')][string]$Profile = 'Hy'
+    [ValidateSet('Hy', 'Opus', 'Tiny', 'OpusEn', 'TinyEn', 'BaseAsr', 'TinyAsr', 'EnglishBase', 'EnglishTiny', 'EnglishBaseAsr', 'EnglishTinyAsr', 'Small', 'SmallEn', 'EnglishSmall', 'SmallHy', 'EnglishSmallHy', 'SmallAsr', 'EnglishSmallAsr', 'All')][string]$Profile = 'Hy'
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -28,7 +28,7 @@ function Get-VerifiedModel([string]$Uri, [string]$Sha256) {
     Write-Output "Verified $([IO.Path]::GetFileName($file))"
 }
 
-if ($Profile -in 'Hy','All') {
+if ($Profile -in 'Hy','SmallHy','EnglishSmallHy','All') {
     Get-VerifiedModel 'https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/02969629feae5b30a9c084179517a5de188f8862/Hy-MT3-1.8B-Q4_K_M.gguf' 'bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942'
 }
 if ($Profile -in 'Hy','Opus','OpusEn','BaseAsr','All') {
@@ -44,7 +44,13 @@ if ($Profile -in 'EnglishTiny','EnglishTinyAsr','All') {
     Get-VerifiedModel 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.en.bin' '921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f'
 }
 $models = $folder
-if ($Profile -in 'Tiny','Opus','All') {
+if ($Profile -in 'Small','SmallEn','SmallHy','SmallAsr','All') {
+    Get-VerifiedModel 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin' 'ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb'
+}
+if ($Profile -in 'EnglishSmall','EnglishSmallHy','EnglishSmallAsr','All') {
+    Get-VerifiedModel 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.en-q5_1.bin' 'bfdff4894dcb76bbf647d56263ea2a96645423f1669176f4844a1bf8e478ad30'
+}
+if ($Profile -in 'Tiny','Opus','Small','All') {
     $folder = Join-Path $folder 'opus'
     [void][IO.Directory]::CreateDirectory($folder)
     $repo = 'https://huggingface.co/Xenova/opus-mt-es-ru/resolve/268ccd60bde3cabde17068d482ca6930512f1a85'
@@ -54,7 +60,7 @@ if ($Profile -in 'Tiny','Opus','All') {
     Get-VerifiedModel "$repo/onnx/decoder_model_quantized.onnx" '648cc96da4127a7ad9623e0d7f6da5c103a4438c64c697cb4fe9ff76148f7819'
 }
 
-if ($Profile -in 'TinyEn','OpusEn','EnglishTiny','EnglishBase','All') {
+if ($Profile -in 'TinyEn','OpusEn','EnglishTiny','EnglishBase','SmallEn','EnglishSmall','All') {
     $folder = Join-Path $models 'opus-en'
     [void][IO.Directory]::CreateDirectory($folder)
     $repo = 'https://huggingface.co/Xenova/opus-mt-en-ru/resolve/e050376e960175e8ddc5cff85025dc8436cddd68'

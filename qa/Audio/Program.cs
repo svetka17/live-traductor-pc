@@ -149,7 +149,7 @@ var fan = Enumerable.Repeat(.01f, 320*30).ToArray();
 SpeechGate.BoostQuiet(fan);
 Check(fan.All(x => x == .01f) && levels.Max() == .9f && levels[^1] <= .201f, "steady noise ignored and gain bounded");
 Check(levels[0]==.9f && levels[320*20]==0 && levels[^1]>.10f, "quiet voice inside loud group");
-foreach (string profile in new[]{"--base-en","--tiny-en"})
+foreach (string profile in new[]{"--base-en","--tiny-en","--small-en","--small-en-hy","--small-en-hy-vulkan"})
 {
     foreach (bool translate in new[]{true,false})
     {
@@ -173,6 +173,8 @@ context.Remember(new string('x',201), "ok", start, time);
 Check(context.Previous(next, time).Source == null, "bounded background");
 Check(Lecture.Echo("У очереди есть предел! А если она полна?", "У очереди есть предел.") &&
     !Lecture.Echo("А если она полна?", "У очереди есть предел."), "retry echoed background");
+Check(Lecture.Missing("Terraform and Cloudflare", "Terraform").SequenceEqual(new[] { "Cloudflare" }) &&
+    Lecture.ForTranslation("terra form") == "terra form", "flag lost names without guessing from sounds");
 Check(Lecture.ForTranslation("Open Text Content Server, S Q L server y Python") ==
     "OpenText Content Server, SQL Server y Python" &&
     Lecture.ForTranslation("example.net, sap, Web reports") == "example.net, sap, Web reports" &&

@@ -35,7 +35,7 @@ public partial class MainWindow
                 "Включение микрофона", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
             return null;
         return new ConversationOptions(kind, output, mic, profile, pair, transcribe, hold, ShortPause.IsChecked == true,
-            SpeechGpu.IsChecked == true, Sensitive.IsChecked == true, !transcribe && Connected.IsChecked == true);
+            SpeechGpu.IsChecked == true, Sensitive.IsChecked == true, !transcribe && !ModelFiles.IsOpus(profile) && Connected.IsChecked == true);
     }
 
     void ShowState(string message)
@@ -100,7 +100,7 @@ public partial class MainWindow
         if (Start.IsEnabled) Start.Content = "Ⅱ  Пауза";
         bool ptt = Mode.SelectedIndex == 2 && PushToTalk.IsChecked == true;
         Talk.Visibility = ptt ? Visibility.Visible : Visibility.Collapsed;
-        string grouping = Connected.IsChecked == true && AsrOnly.IsChecked != true ? "Связный перевод · " : "";
+        string grouping = Connected.IsChecked == true && Connected.Visibility == Visibility.Visible ? "Контекст Hy · " : "";
         ShowState(grouping + backend + " · " + (Mode.SelectedIndex switch
         {
             2 => "Диалог · мой ответ переводится в обратную сторону.",
@@ -126,9 +126,10 @@ public partial class MainWindow
         int id = ++generation;
         string from = options.Pair.From.ToUpperInvariant(), to = options.Pair.To.ToUpperInvariant();
         string arrow = options.Kind == "dialog" ? "⇄" : "→";
-        string asr = options.Profile switch
+        string asr = ModelFiles.SpeechModel(options.Profile) switch
         {
-            "--base-en" => "Base.en", "--tiny-en" => "Tiny.en", "--tiny" => "Tiny", _ => "Base"
+            ModelFiles.BaseEn => "Base.en", ModelFiles.TinyEn => "Tiny.en", ModelFiles.Tiny => "Tiny",
+            ModelFiles.Small => "Small", ModelFiles.SmallEn => "Small.en", _ => "Base"
         };
         string mt = ModelFiles.IsOpus(options.Profile) ? "OPUS" : "Hy-MT3";
         ActivePair.Text = options.Transcribe ? $"{from} · {asr} · без перевода" : $"{from} {arrow} {to} · {asr} + {mt}";
