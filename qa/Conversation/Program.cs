@@ -1,5 +1,6 @@
 using System.Diagnostics.Tracing;
-if (args.Length != 1) throw new ArgumentException("Expected synthetic greeting WAV.");
+if (args is ["--asr-worker", var filename, var language]) { Environment.ExitCode = GpuSpeech.Serve(filename, language); return; }
+if (args.Length is < 1 or > 2) throw new ArgumentException("Expected synthetic greeting WAV.");
 using var network = new NetworkAudit();
 var pair = Direction.Default;
 var options = new ConversationOptions("replay", args[0], "", "--tiny", pair, false, false);
@@ -34,6 +35,23 @@ using (var recognizer = new WhisperRecognizer(Path.Combine(AppContext.BaseDirect
     }
 }
 Console.WriteLine("PASS cancel in-flight inference, immediate disposal");
+if (args.Length == 2)
+{
+    foreach (var (code, profile, gpu) in new[] { ("en", "--opus", false), ("es", "--opus", true),
+        ("en", "--base-en", true), ("es", "--tiny", false) })
+    {
+        results.Clear();
+        var selected = options with { Output = args[code == "es" ? 0 : 1], Profile = profile,
+            Pair = new Direction(code, "ru"), SpeechGpu = gpu, Connected = true };
+        using var other = new Conversation(selected, results.Add, _ => throw new Exception(), _ => { });
+        await other.RunAsync();
+        if (results.Count != 2 || !results[1].Final || results[0].Id != results[1].Id ||
+            results[1].Original != results[0].Original ||
+            !results[1].Original.Contains(code == "es" ? "gracias" : "thank", StringComparison.OrdinalIgnoreCase))
+            throw new Exception($"Wrong source after switch to {code}");
+        Console.WriteLine($"PASS language switch {code} {profile} GPU request {gpu}");
+    }
+}
 if (network.Attempts != 0) throw new Exception("Unexpected managed network activity.");
 Console.WriteLine("PASS no managed DNS, socket or HTTP attempts during replay");
 

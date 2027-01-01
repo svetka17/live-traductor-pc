@@ -1,6 +1,12 @@
 name: Windows CPU smoke test
 on:
   workflow_dispatch:
+    inputs:
+      download_models:
+        description: 'Download pinned Whisper, OPUS and Hy-MT3 weights for one synthetic Windows inference run'
+        type: boolean
+        default: false
+        required: true
   push:
     branches: [main]
     paths: ['src/**', 'desktop/**', 'scripts/**', 'qa/**', '.github/workflows/windows.yml']
@@ -42,7 +48,28 @@ jobs:
           dotnet publish src/LiveTraductor.csproj -c Release -r win-x64 --self-contained true -o 'artifacts/Проверка пути'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python qa/check.py 'artifacts/Проверка пути/LiveTraductor.exe'
-      - name: Prepare anonymous model downloads and synthetic WAV
+      - name: Verify synthetic fixtures and intervals without model weights
+        shell: pwsh
+        run: |
+          python -m pip install espeakng-loader==0.2.4 imageio-ffmpeg==0.6.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python qa/synthesize.py artifacts/prueba.wav
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python qa/synthesize.py artifacts/greeting.wav --greeting
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python qa/synthesize.py artifacts/english.wav --english
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python qa/continuous.py artifacts/stream.wav
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python qa/meaning.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python qa/fixtures.py artifacts/stream-es.wav es
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --project qa/Audio -c Release -- artifacts/stream-es.wav
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet build qa/Conversation -c Release
+      - name: Download and verify models only on explicit manual request
+        if: github.event_name == 'workflow_dispatch' && inputs.download_models == true
         id: prepare
         shell: pwsh
         run: |
@@ -58,14 +85,8 @@ jobs:
             ./scripts/Get-Models.ps1 -AppDir . -Profile EnglishBase
           } finally { Pop-Location }
           Copy-Item -LiteralPath 'artifacts/Панель WPF/models' -Destination 'artifacts/Проверка пути/models' -Recurse
-          python -m pip install espeakng-loader==0.2.4 imageio-ffmpeg==0.6.0
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python qa/synthesize.py artifacts/prueba.wav
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python qa/synthesize.py artifacts/greeting.wav --greeting
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python qa/synthesize.py artifacts/english.wav --english
       - name: Test redirected text, transcription and repeated WAV translation
+        if: steps.prepare.outcome == 'success'
         shell: pwsh
         run: |
           Get-CimInstance Win32_Processor | Select-Object Name,NumberOfLogicalProcessors
@@ -116,6 +137,11 @@ jobs:
           & $exe --asr-gpu --base-en --pair en-ru --replay artifacts/english.wav
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -u qa/continuous.py artifacts/stream.wav $exe
+      - name: Check synthetic lectures and direct reference translations offline
+        if: "!cancelled() && steps.prepare.outcome == 'success'"
+        shell: pwsh
+        run: |
+          python -u qa/lecture.py 'artifacts/Проверка пути/LiveTraductor.exe' artifacts
       - name: Verify cancellation, resource cleanup and managed network isolation
         if: "!cancelled() && steps.prepare.outcome == 'success'"
         shell: pwsh
@@ -123,4 +149,4 @@ jobs:
           dotnet publish qa/Conversation -c Release -r win-x64 --self-contained true -o 'artifacts/Повтор'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Move-Item -LiteralPath 'artifacts/Проверка пути/models' -Destination 'artifacts/Повтор/models'
-          & './artifacts/Повтор/Conversation.exe' artifacts/greeting.wav
+          & './artifacts/Повтор/Conversation.exe' artifacts/greeting.wav artifacts/english.wav

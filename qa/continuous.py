@@ -1,35 +1,10 @@
 """Deterministic synthetic stream. Only use this harness with the generated fixture."""
-from array import array
+from meaning import check
+from fixtures import EN as parts, make
 from pathlib import Path
-import re, subprocess, sys, tempfile, wave, statistics
+import re, subprocess, sys, statistics
 
-parts = [
-    ("Open the database", .85, 560),
-    ("Do not delete the backup", .012, 600),
-    ("No", .85, 520),
-    ("We use SQL Server and Python to process the data", .85, 210),
-    ("The system checks every message before sending it to the server", .85, 190),
-    ("Check the network connection and restart the service", .85, 530),
-    ("There are seventeen files and seven users", .85, 500),
-]
-pcm = array('h')
-with tempfile.TemporaryDirectory() as tmp:
-    for i, (text, amplitude, pause) in enumerate(parts):
-        name = Path(tmp) / f'{i}.wav'
-        subprocess.run([sys.executable, str(Path(__file__).with_name('synthesize.py')), str(name),
-                        '--english','--fixture',text], check=True)
-        with wave.open(str(name)) as source:
-            buf = array('h',source.readframes(source.getnframes()))
-        voice = [k for k,v in enumerate(buf) if abs(v)>200]
-        buf = buf[max(0,voice[0]-200):voice[-1]+200]
-        gain = 32767 * amplitude / max(map(abs,buf))
-        pcm.extend(round(x*gain) for x in buf)
-        pcm.extend([0] * (16*pause))
-assert len(pcm) < 480000
-with wave.open(sys.argv[1], 'wb') as dest:
-    dest.setparams((1,2,16000,0,'NONE',''))
-    dest.writeframes(pcm.tobytes())
-seconds = len(pcm)/16000
+seconds = make(sys.argv[1], "en")
 
 def tokens(s):
     return re.findall(r"[a-z0-9]+",s.lower().replace("17","seventeen").replace("7","seven"))
@@ -66,6 +41,8 @@ for profile,flags in [('--opus',[]),('--opus',['--quiet']),('--base-en',['--quie
     ru=" ".join(x[4:] for x in p.stdout.splitlines() if x.startswith("RU  "))
     if profile=="--opus" and flags:
         assert "not" in tokens(text) and len(ref)-s-l >= 39
+    check(profile+str(flags)+" ASR", "en", text)
+    check(profile+str(flags)+" RU", "en", ru, True)
     print("MT digits",re.findall(r"\b[0-9]+\b",ru),"negative","не" in ru.lower().split())
     print('QA',profile,flags,'WER',round(d/len(ref),3),'S/D/I',s,l,r,'retained',len(ref)-s-l,
           'numbers',sum(x in tokens(text) for x in ['seven','seventeen']),'negation','not' in tokens(text),
