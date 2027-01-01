@@ -50,9 +50,18 @@ certutil -hashfile "models\opus-en\decoder_model_quantized.onnx" SHA256
 | `EnglishTiny` | `ggml-tiny.en.bin` | все 4 файла `models/opus-en/` |
 | `EnglishBaseAsr` | `ggml-base.en.bin` | без перевода |
 | `EnglishTinyAsr` | `ggml-tiny.en.bin` | без перевода |
-| `All` | четыре файла Whisper | Hy и обе папки OPUS, всего 13 файлов вместе с Whisper |
+| `Small` | `ggml-small-q5_1.bin` | 4 файла `models/opus/` |
+| `SmallEn` | `ggml-small-q5_1.bin` | 4 файла `models/opus-en/` |
+| `EnglishSmall` | `ggml-small.en-q5_1.bin` | 4 файла `models/opus-en/` |
+| `SmallHy` | `ggml-small-q5_1.bin` | `models/Hy-MT3-1.8B-Q4_K_M.gguf` |
+| `EnglishSmallHy` | `ggml-small.en-q5_1.bin` | тот же Hy, только из EN |
+| `SmallAsr` | `ggml-small-q5_1.bin` | без перевода |
+| `EnglishSmallAsr` | `ggml-small.en-q5_1.bin` | без перевода |
+| `All` | шесть файлов Whisper | Hy и обе папки OPUS, всего 15 файлов вместе с Whisper |
 
 ### Общие файлы
+
+[Ссылки и SHA-256 для Small и Small.en](#контекст-и-кандидаты-для-лекций).
 
 | Сохранить рядом с EXE по указанному пути | SHA-256 |
 |---|---|
@@ -109,11 +118,11 @@ certutil -hashfile "models\opus-en\decoder_model_quantized.onnx" SHA256
 
 ## Контекст и кандидаты для лекций
 
-[Официальная карточка Hy-MT3](https://huggingface.co/tencent/Hy-MT3-1.8B#hy-mt3-translation-task-instruction-examples-chinese-english-comparison) содержит примеры Terminology и Structured Data 2. В эксперименте использован второй формат с отдельными полями фона и текущего текста. Предыдущий перевод хранится для проверки буквального повтора и не передаётся в запрос. Если модель возвращает известные метки или прошлый перевод целиком, выполняется одна попытка без фона. Перефразированные повторы возможны. В связном режиме корректируется только написание известных названий во входе перевода, без изменения текста Whisper. История отмечает отсутствие известных названий в переводе, включая SQL Server, OpenText Content Server, SAP, Python, Oracle, WebReports, C# и .NET. Такое предупреждение возможно при корректной транслитерации.
+[Официальная карточка Hy-MT3](https://huggingface.co/tencent/Hy-MT3-1.8B#hy-mt3-translation-task-instruction-examples-chinese-english-comparison) содержит примеры Terminology и Structured Data 2. В эксперименте использован второй формат с отдельными полями фона и текущего текста. Предыдущий перевод хранится для проверки буквального повтора и не передаётся в запрос. Если модель возвращает известные метки или прошлый перевод целиком, выполняется одна попытка без фона. Перефразированные повторы возможны. При включённом контексте Hy корректируется только написание известных названий во входе перевода, без изменения текста Whisper. История отмечает отсутствие известных названий в переводе, включая SQL Server, OpenText Content Server, SAP, Python, Oracle, WebReports, Terraform, Cloudflare, Word2Vec, C# и .NET. Такое предупреждение возможно при корректной транслитерации.
 
-[Метаданные Whisper GGML](https://huggingface.co/api/models/ggerganov/whisper.cpp/revision/5359861c739e955e79d9a303bcbc70fb988958b1?blobs=true) указывают MIT, открытый доступ и следующие LFS SHA-256. Это кандидаты для измерения, вне списка устанавливаемых моделей. Файлы не включены в комплект, значения из метаданных не проверялись на скачанных весах. Сравнивать при одинаковой подаче WAV с Base на CPU и Vulkan, отдельно измерять WER, отрицания, имена, память и задержку.
+[Метаданные Whisper GGML](https://huggingface.co/api/models/ggerganov/whisper.cpp/revision/5359861c739e955e79d9a303bcbc70fb988958b1?blobs=true) указывают MIT, открытый доступ и следующие LFS SHA-256. Это экспериментальные профили для явной установки через окно «Модели». Файлы не включены в комплект, значения из метаданных не проверялись на скачанных весах. Сравнивать при одинаковой подаче WAV с Base на CPU и Vulkan, отдельно измерять WER, отрицания, имена, память и задержку.
 
 | Файл | Байт | SHA-256 из метаданных |
 |---|---:|---|
-| ggml-small-q5_1.bin | 190085487 | `ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb` |
-| ggml-small.en-q5_1.bin | 190098681 | `bfdff4894dcb76bbf647d56263ea2a96645423f1669176f4844a1bf8e478ad30` |
+| [`models/ggml-small-q5_1.bin`](https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin) | 190085487 | `ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb` |
+| [`models/ggml-small.en-q5_1.bin`](https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.en-q5_1.bin) | 190098681 | `bfdff4894dcb76bbf647d56263ea2a96645423f1669176f4844a1bf8e478ad30` |
