@@ -38,6 +38,18 @@ def defects(lang, text, russian=False):
     return bad
 
 
+def vector_defects(text):
+    # One invented multi-clause probe, independent of the audio fixture.
+    t = " ".join(text.casefold().replace("ё", "е").split())
+    expected = {
+        "index": r"(?:загруж|загрузи|чита)\w* [^.]{0,20}индекс",
+        "term": r"\bword2vec\b",
+        "comparison": r"(?:сравн|сопостав)\w* [^.]{0,36}вектор",
+        "tail": r"(?:сохран|запис)\w* [^.]{0,20}результат\w* [^.]{0,20}файл",
+    }
+    return ["vector_" + name for name, pattern in expected.items() if not re.search(pattern, t)]
+
+
 def check(label, lang, text, russian=False):
     bad = defects(lang, text, russian)
     print("MEANING",label,"REVIEW "+",".join(bad) if bad else "matched",flush=True)
@@ -56,4 +68,12 @@ if __name__ == "__main__":
     assert "extra_fact" not in defects("en","Есть 17 файлов и 7 пользователей",True)
     assert {"users","files"} <= set(defects("en","7 файлов и 17 пользователей",True))
     assert "repeat_files" in defects("es","17 файлов и 17 файлов",True)
+    start = "Сценарий загружает индекс"
+    mid = ", сравнивает векторы Word2Vec"
+    tail = " и сохраняет результат в файл."
+    assert not vector_defects(start + mid + tail)
+    assert set(vector_defects(start + tail)) == {"vector_term", "vector_comparison"}
+    assert vector_defects(start + mid) == ["vector_tail"]
+    assert vector_defects(start + mid.replace("Word2Vec", "модели") + tail) == ["vector_term"]
+    print("PASS independent missing term, clause and final action")
     print("PASS negative action, object, counts, repetitions and added fact sentinels")

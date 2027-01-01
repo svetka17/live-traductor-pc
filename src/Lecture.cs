@@ -48,7 +48,7 @@ sealed class Lecture
         new (string Name, string Form)[] {
             ("OpenText Content Server", @"Open\s*Text\s+Content\s+Server"),
             ("SQL Server", @"S\s*Q\s*L\s+Server"),
-            ("Terraform", @"Terraform"), ("Cloudflare", @"Cloudflare"),
+            ("Word2Vec", @"Word2Vec"), ("Terraform", @"Terraform"), ("Cloudflare", @"Cloudflare"),
             ("WebReports", @"WebReports"), ("Oracle", "Oracle"), ("Python", "Python"),
             ("SAP", "(?-i:SAP)"), ("C#", "C#"), (".NET", @"\.NET")
         }.Select(t => (t.Name, new Regex(@"(?<![\w.])" + t.Form + @"(?!\w)",

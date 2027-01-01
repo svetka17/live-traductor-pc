@@ -415,6 +415,12 @@ public partial class MainWindow : Window
         var technical = new HistoryLine(1, test with { Original = "SQL Server", Translation = "Сервер", Final = true });
         if (!technical.Review.Contains("SQL Server") || technical.Original != "SQL Server")
             throw new InvalidOperationException();
+        var omitted = new HistoryLine(1, test with
+        {
+            Original = "The script loads an index and compares Word2Vec vectors.",
+            Translation = "Скрипт загружает индекс.", Final = true
+        });
+        if (!omitted.Review.Contains("Word2Vec")) throw new InvalidOperationException();
         ShowOriginal.IsChecked = false;
         ShowLine(test);
         if (overlay.DisplayText.Contains(test.Original)) throw new InvalidOperationException();
