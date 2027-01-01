@@ -9,5 +9,7 @@
     <Compile Include="../../src/Lecture.cs" Link="Lecture.cs" />
     <Compile Include="../../src/Languages.cs" Link="Languages.cs" />
     <Compile Include="../../src/SpeechGate.cs" Link="SpeechGate.cs" />
+    <Compile Include="../../src/LivePipeline.cs" Link="LivePipeline.cs" />
+    <Compile Include="../../src/Wave.cs" Link="Wave.cs" />
   </ItemGroup>
 </Project>

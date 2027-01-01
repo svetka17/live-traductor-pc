@@ -2,7 +2,7 @@
 from pathlib import Path
 import re, statistics, subprocess, sys, wave
 from fixtures import EN, ES
-from meaning import check
+from meaning import check, defects
 
 exe = Path(sys.argv[1]).resolve(strict=True)
 directory = Path(sys.argv[2])
@@ -22,11 +22,6 @@ def run(lang, profile, linked, audio):
         args.append('--session')
         # Exact source phrases bypass acoustic segmentation and Whisper.
         lines = [row[0]+'.' for row in (ES if lang=='es' else EN)]
-        if linked:
-            if lang=='es':
-                lines = [' '.join(lines[:2]), *lines[2:]]
-            else:
-                lines = [' '.join(lines[:4]),' '.join(lines[4:6]),lines[6]]
         data = '\n'.join(lines)+'\n'
     p = subprocess.run(args,input=data,encoding='utf8',capture_output=True,timeout=360)
     print(tag,p.stdout,p.stderr,flush=True)
@@ -49,8 +44,8 @@ def run(lang, profile, linked, audio):
         assert len(starts)==len(ends)==len(source)+sum(values('no_text'))
         assert all(a<b for a,b in zip(starts,ends)) and all(a>=b for a,b in zip(starts[1:],ends))
         assert sum(b-a for a,b in zip(starts,ends)) == sum(values('queued_samples'))
-        if lang=='es':
-            assert values("cuts")==[0 if linked else 1]
+        assert all(b-a <= 96000 for a,b in zip(starts,ends))
+        print("FIRST_BOUNDARY",tag,ends[0]/16000,flush=True)
         issues.extend(check(tag+' ASR',lang,' '.join(source)))
     else:
         assert len(source)==len(lines)
@@ -64,7 +59,7 @@ def run(lang, profile, linked, audio):
 
 for language in ['es','en']:
     for engine in ['--opus','--hy']:
-        for connected in [False,True]:
+        for connected in ([False,True] if engine=="--hy" else [False]):
             run(language,engine,connected,False)
             # The plain English OPUS WAV is already covered by continuous.py.
             if (language,engine,connected)!=('en','--opus',False):
@@ -76,7 +71,7 @@ for lang, lines in [
     ("en", ["The SQL Server queue receives messages.", "What if it fills up?", "Do not delete the messages."])
 ]:
     for profile in ("--opus","--hy"):
-        for linked in (False,True):
+        for linked in ((False,True) if profile=="--hy" else (False,)):
             cmd = [exe,profile,"--pair",lang+"-ru"] + (["--connected"] if linked else []) + ["--session"]
             p = subprocess.run(cmd,input="\n".join(lines)+"\n",encoding="utf8",capture_output=True,timeout=240)
             ru = [s[4:] for s in p.stdout.splitlines() if s.startswith("RU  ")]
@@ -85,6 +80,17 @@ for lang, lines in [
             if ("sql server" not in ru[0].lower() or "?" not in ru[1] or ru[0].rstrip(".") in ru[1]
                 or not re.search(r"не удал\w* (?:эти )?сообщени",ru[2].lower())):
                 issues.append("technical_question")
+# Isolate lexical vs numeric input and added location without prior context.
+for profile in ("--opus", "--hy"):
+    for text in ("There are seventeen files and seven users", "There are 17 files and 7 users."):
+        p = subprocess.run([exe,profile,"--pair","en-ru","--session"],input=text+"\n",
+                           encoding="utf8",capture_output=True,timeout=240,check=True)
+        ru = [s[4:] for s in p.stdout.splitlines() if s.startswith("RU  ")]
+        assert len(ru)==1 and ru[0] and text not in p.stderr
+        flags = [x for x in defects("en",ru[0],True) if x in
+                 ("files","users","extra_fact","repeat_files","repeat_users")]
+        issues.extend(flags)
+        print("REFERENCE",profile,text,ru[0],flags,flush=True)
 print("REVIEW",len(issues),"semantic flags", sorted(set(issues)))
 if '--strict' in sys.argv and issues:
     raise SystemExit(1)

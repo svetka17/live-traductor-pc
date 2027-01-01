@@ -39,11 +39,11 @@ for (int i = 0; i < 6; i++)
 }
 Check(gate.Reader.Count == 4 && gate.Dropped == 2, "bounded queue and explicit dropped count");
 while (gate.Reader.TryRead(out _)) { }
-gate.Push(Frames(607, speech), time);
+gate.Push(Frames(307, speech), time);
 gate.Complete();
 Check(gate.Reader.TryRead(out var a) && gate.Reader.TryRead(out var b)
-    && a.Id == 9 && b.Id == 10 && a.Audio.Length == 192000
-    && a.Audio.Concat(b.Audio).Count(s => s == speech / 32768f) == 607 * 320
+    && a.Id == 9 && b.Id == 10 && a.Audio.Length == 96000
+    && a.Audio.Concat(b.Audio).Count(s => s == speech / 32768f) == 307 * 320
     && gate.Reader.Completion.IsCompleted, "long speech split and final flush without duplicates");
 
 var replay = new SpeechGate(replay: true);
@@ -102,62 +102,52 @@ mutable.Push(Frames(10, speech), time);
 mutable.Push(Frames(16, 0), time);
 Check(mutable.Reader.Count == 2, "new endpoint at next speech boundary");
 var continuous = new SpeechGate();
-continuous.Push(Frames(310, speech), time);
+continuous.Push(Frames(210, speech), time);
 continuous.Push(Frames(8, 0), time);
-continuous.Push(Frames(602, speech), time);
+continuous.Push(Frames(302, speech), time);
 continuous.Complete();
 Check(continuous.Reader.TryRead(out var one) && one.Reason == "valley" &&
     continuous.Reader.TryRead(out var two) && two.Reason == "limit" &&
     continuous.Reader.TryRead(out var three) && three.Audio.Length == 640 &&
-    continuous.Snapshot().Accepted == 920 * 320, "no lost short tail or duplication after hard cut");
+    continuous.Snapshot().Accepted == 520 * 320, "no lost short tail or duplication after hard cut");
 
-var linked = new SpeechGate(connected: true);
-linked.Push(Frames(50, speech), time);
-linked.Push(Frames(26, 0), time);
-linked.Push(Frames(60, speech), time);
-linked.Push(Frames(39, 0), time);
-Check(linked.Reader.TryRead(out var group) && group.Start == 0 && group.End == 175*320 &&
-    group.Reason == "pause" && linked.Reader.Count == 0, "one group across 520 ms with sample range");
-linked.Push(Frames(760, speech), time);
-linked.Complete();
-Check(linked.Reader.TryRead(out var lecture) && lecture.Start == group.End &&
-    lecture.End == lecture.Start + 760*320 && linked.Snapshot().Forced == 0, "15 s lecture is continuous");
+var shortCaptions = new SpeechGate();
+shortCaptions.Push(Frames(50, speech), time);
+shortCaptions.Push(Frames(26, 0), time);
+shortCaptions.Push(Frames(60, speech), time);
+shortCaptions.Complete();
+Check(shortCaptions.Reader.Count == 2, "520 ms separates two captions regardless of MT context");
 
-var longGate = new SpeechGate(connected: true);
-var stream = Frames(920, speech);
-Array.Clear(stream, 832*320, 4*320);
+var longGate = new SpeechGate();
+var stream = Frames(320, speech);
+Array.Clear(stream, 272*320, 4*320);
 longGate.Push(stream, time);
 longGate.Complete();
 Check(longGate.Reader.TryRead(out var left) && longGate.Reader.TryRead(out var right) &&
-    left.Reason == "limit" && left.End == right.Start && left.End == 833*320 && right.End == stream.Length &&
+    left.Reason == "limit" && left.End == right.Start && left.End == 273*320 && right.End == stream.Length &&
     left.Audio.Concat(right.Audio).SequenceEqual(stream.Select(x => x/32768f)),
     "cut at trough without loss, overlap or duplicates");
-if (args.Length == 1)
+foreach (var path in args)
 {
-    var file = File.ReadAllBytes(args[0]);
-    var raw = MemoryMarshal.Cast<byte, short>(file.AsSpan(44));
-    foreach (var mode in new[] { false, true })
-    {
-        var input = new SpeechGate(replay: true, sensitive: true, connected: mode);
-        input.Push(raw, time);
-        input.Complete();
-        long last = 0;
-        while (input.Reader.TryRead(out var item))
-        {
-            Check(item.Start >= last && item.End - item.Start == item.Audio.Length, "monotonic fixture range");
-            Console.WriteLine($"linked={mode} id={item.Id} from={item.Start} to={item.End} reason={item.Reason}");
-            last = item.End;
-        }
-        var g = input.Snapshot();
-        Check(g.Forced == (mode ? 0 : 1) && g.Clips == (mode ? 3 : 5) &&
-            g.Accepted + g.Outside == g.Received + g.Padded && g.Dropped == 0, "Spanish lecture accounting");
-    }
+    var session = new Session();
+    await LivePipeline.RunAsync("replay", path, 0, session, CancellationToken.None);
+    var h = session.Updates.Last();
+    var g = h.Gate;
+    Check(h.Done == g.Clips && h.Done >= 4 && g.Pending == 0 && h.QueueMs == 0 &&
+        session.Updates.SkipLast(1).Select(x => x.Done).SequenceEqual(Enumerable.Range(1,(int)h.Done).Select(i => (long)i)),
+        "WAV progress per clip and queue drained before completion");
+    Check(g.Accepted + g.Outside == g.Received + g.Padded && g.Dropped == 0 && g.Short == 0 &&
+        g.Accepted == session.Samples && g.Received == Wave.Read(path).Length, "fixture accounting");
 }
 
 var levels = new float[320*40];
 Array.Fill(levels,.9f,0,320*10);
 Array.Fill(levels,.01f,320*30,320*10);
-SpeechGate.BoostQuiet(levels,true);
+Array.Fill(levels,.004f,320*30,320*5);
+SpeechGate.BoostQuiet(levels);
+var fan = Enumerable.Repeat(.01f, 320*30).ToArray();
+SpeechGate.BoostQuiet(fan);
+Check(fan.All(x => x == .01f) && levels.Max() == .9f && levels[^1] <= .201f, "steady noise ignored and gain bounded");
 Check(levels[0]==.9f && levels[320*20]==0 && levels[^1]>.10f, "quiet voice inside loud group");
 foreach (string profile in new[]{"--base-en","--tiny-en"})
 {

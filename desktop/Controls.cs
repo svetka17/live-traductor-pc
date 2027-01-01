@@ -179,6 +179,9 @@ public partial class MainWindow
                 _ => $"Ошибка ({ex.GetType().Name}). Проверьте модели, Visual C++ x64 и устройства."
             };
         }
+        // Drain all queued caption and counter callbacks before Finish
+        // invalidates the run guard, including on cancellation.
+        await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Normal);
         running = false;
         Talk.Visibility = Visibility.Collapsed;
         Meter(new CaptureState("mic", false, 0, 0));

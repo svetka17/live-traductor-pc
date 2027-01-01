@@ -10,7 +10,7 @@ engine = espeakng_loader.load_library()
 rate = engine.espeak_Initialize(2, 0, espeakng_loader.get_data_path().encode(), 0)
 if rate <= 0 or engine.espeak_SetVoiceByName(b"en-us" if "--english" in sys.argv else b"es") != 0:
     raise RuntimeError("Requested voice unavailable")
-engine.espeak_SetParameter(1, 145, 0)
+engine.espeak_SetParameter(1, 132 if "--clear" in sys.argv else 145, 0)
 samples = bytearray()
 
 

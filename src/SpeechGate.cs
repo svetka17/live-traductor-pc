@@ -5,7 +5,7 @@ using System.Threading.Channels;
 readonly record struct Utterance(long Id, float[] Audio, long SpeechEnd, long QueuedAt, string Reason, long Start, long End);
 
 // PCM16 at 16 kHz. Keep callbacks independent of both inference and console I/O.
-sealed class SpeechGate(bool replay = false, bool shortPause = false, bool sensitive = false, Func<bool>? quicker = null, bool connected = false)
+sealed class SpeechGate(bool replay = false, bool shortPause = false, bool sensitive = false, Func<bool>? quicker = null)
 {
     const int FrameSize = 320; // 20 ms
     const int MinSpeechFrames = 6, QuietFrames = 22, PreRollFrames = 10;
@@ -63,7 +63,7 @@ sealed class SpeechGate(bool replay = false, bool shortPause = false, bool sensi
         {
             if (voiced == 0)
             {
-                quietLimit = connected ? 39 : !replay && (quicker?.Invoke() ?? shortPause) ? 16 : QuietFrames;
+                quietLimit = !replay && (quicker?.Invoke() ?? shortPause) ? 16 : QuietFrames;
                 active.AddRange(lead);
                 lead.Clear();
             }
@@ -84,12 +84,8 @@ sealed class SpeechGate(bool replay = false, bool shortPause = false, bool sensi
 
         active.AddRange(frame);
         if (quiet >= quietLimit) FinalizeClip("pause");
-        else if (active.Count >= 6 * 16000 && quiet >= (connected ? 15 : 8)) FinalizeClip("valley");
-        else if (active.Count >= (connected ? 18 : 12) * 16000)
-        {
-            if (connected) SplitAtTrough(end);
-            else FinalizeClip("limit");
-        }
+        else if (active.Count >= 56000 && quiet >= 8) FinalizeClip("valley");
+        else if (active.Count >= 6 * 16000) SplitAtTrough(end);
     }
 
     // Inspect the preceding 2 s before committing a hard cut. Carry every
@@ -160,29 +156,39 @@ sealed class SpeechGate(bool replay = false, bool shortPause = false, bool sensi
 
     // A loud sentence in a group must not mask a quiet one. Separate at
     // sustained low energy only, retaining both pauses and PCM positions.
-    public static void BoostQuiet(float[] audio, bool grouped)
+    public static void BoostQuiet(float[] audio)
     {
         int start = 0, silence = 0;
         void Boost(int end)
         {
             float peak = 0;
             for (int i = start; i < end; i++) peak = Math.Max(peak, Math.Abs(audio[i]));
-            if (peak is > 0 and < .08f)
+            // Only after endpointing. Ignore sub-threshold and near-stationary
+            // signals: silence around a steady fan is not speech dynamics.
+            int voicedFrames = 0;
+            double min = double.MaxValue, max = 0;
+            for (int i = start; peak is > 0 and < .08f && i + FrameSize <= end; i += FrameSize)
             {
-                float gain = Math.Min(16, .12f / peak);
+                double power = 0;
+                for (int j = i; j < i + FrameSize; j++) power += audio[j] * audio[j];
+                if (power < FrameSize * .0015 * .0015) continue;
+                voicedFrames++;
+                min = Math.Min(min, power);
+                max = Math.Max(max, power);
+            }
+            if (voicedFrames >= 4 && max >= 2.56 * min)
+            {
+                float gain = Math.Min(20, .24f / peak);
                 for (int i = start; i < end; i++) audio[i] *= gain;
             }
             start = end;
         }
-        if (grouped)
+        for (int i = FrameSize; i <= audio.Length; i += FrameSize)
         {
-            for (int i = FrameSize; i <= audio.Length; i += FrameSize)
-            {
-                double power = 0;
-                for (int j = i - FrameSize; j < i; j++) power += audio[j] * audio[j];
-                silence = power < FrameSize * .0015 * .0015 ? silence + 1 : 0;
-                if (silence == 12) Boost(i);
-            }
+            double power = 0;
+            for (int j = i - FrameSize; j < i; j++) power += audio[j] * audio[j];
+            silence = power < FrameSize * .0015 * .0015 ? silence + 1 : 0;
+            if (silence == 12) Boost(i);
         }
         Boost(audio.Length);
     }

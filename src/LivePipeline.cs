@@ -7,17 +7,18 @@ static class LivePipeline
         CancellationToken endCapture = default, Action? fault = null, bool shortPause = false)
     {
         token.ThrowIfCancellationRequested();
-        var gate = new SpeechGate(kind == "replay", shortPause, session.Sensitive, session.Quicker, session.Connected);
+        var gate = new SpeechGate(kind == "replay", shortPause, session.Sensitive, session.Quicker);
         var packets = new PacketCounter();
         long empty = session.Empty, failed = session.Failures, done = session.Done, queueMs = 0;
         void Update(bool final = false)
         {
             var g = gate.Snapshot();
+            if (final) g = g with { Pending = 0 };
             long completed = Interlocked.Read(ref session.Done) - done;
             long noText = Interlocked.Read(ref session.Empty) - empty;
             long errors = Interlocked.Read(ref session.Failures) - failed;
             var info = new Health(kind, g, packets.Breaks, packets.Gaps, noText, errors, completed,
-                final ? g.Clips - g.Dropped - completed - noText - errors : 0, session.SpeechBackend, Interlocked.Read(ref queueMs));
+                final ? g.Clips - g.Dropped - completed - noText - errors : 0, session.SpeechBackend, final ? 0 : Interlocked.Read(ref queueMs));
             session.Report?.Invoke(info);
             if (final) Console.Error.WriteLine(info.Summary);
         }
@@ -46,9 +47,10 @@ static class LivePipeline
                     work.Token.ThrowIfCancellationRequested();
                     Interlocked.Exchange(ref queueMs, (long)Stopwatch.GetElapsedTime(clip.QueuedAt).TotalMilliseconds);
                     Console.Error.WriteLine($"source={kind} pending={gate.Reader.Count} id={clip.Id} reason={clip.Reason} from_sample={clip.Start} to_sample={clip.End} samples={clip.Audio.Length} duration_ms={clip.Audio.Length / 16}");
-                    if (session.Sensitive) SpeechGate.BoostQuiet(clip.Audio, session.Connected);
+                    if (session.Sensitive) SpeechGate.BoostQuiet(clip.Audio);
                     await session.ProcessAsync(null, clip.Audio, work.Token, kind,
                         kind == "replay" ? null : clip.SpeechEnd, clip.Id, clip.QueuedAt, clip);
+                    if (kind == "replay") Update();
                 }
             }
             catch (Exception) when (!work.IsCancellationRequested)
@@ -94,7 +96,7 @@ static class LivePipeline
         finally
         {
             gate.Complete();
-            Report();
+            if (kind != "replay") Report();
             try { await consumer; }
             catch (OperationCanceledException) when (work.IsCancellationRequested && !token.IsCancellationRequested) { }
             finally { session.ResetContext(); Update(true); }

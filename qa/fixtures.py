@@ -19,19 +19,29 @@ ES = [
     ("Por eso usamos SQL Server y Python para comprobar que los diecisiete archivos de los siete usuarios siguen disponibles antes de trasladar la información al nuevo servidor de la empresa sin perder ninguno de los documentos originales", .85, 550),
 ]
 
-def make(path, language):
+def make(path, language, clear=False):
     parts = ES if language == 'es' else EN
+    if clear:
+        assert language == "es"
+        chunks = [row[0] for row in ES[:3]] + [
+            "Por eso usamos SQL Server y Python",
+            "para comprobar que los diecisiete archivos de los siete usuarios",
+            "siguen disponibles antes de trasladar la información",
+            "al nuevo servidor de la empresa",
+            "sin perder ninguno de los documentos originales"]
+        assert " ".join(chunks) == " ".join(row[0] for row in ES)
+        parts = [(text, .8, 500) for text in chunks]
     pcm = array('h')
     with tempfile.TemporaryDirectory() as tmp:
         for i, (text, amplitude, pause) in enumerate(parts):
             name = Path(tmp) / f'{i}.wav'
             subprocess.run([sys.executable, str(Path(__file__).with_name('synthesize.py')), str(name),
-                            *(['--english'] if language=='en' else []),'--fixture',text], check=True)
+                            *(['--clear'] if clear else []), *(['--english'] if language=='en' else []),'--fixture',text], check=True)
             with wave.open(str(name)) as source:
                 buf = array('h',source.readframes(source.getnframes()))
             voice = [k for k,v in enumerate(buf) if abs(v)>200]
             buf = buf[max(0,voice[0]-200):voice[-1]+200]
-            if language == 'es' and i == len(parts)-1:
+            if not clear and language == 'es' and i == len(parts)-1:
                 # Limit sustained near-silence in this stress sentence. Do not
                 # insert additional words, pad with noise or alter consonants.
                 out = array('h')
@@ -55,4 +65,4 @@ def make(path, language):
 
 
 if __name__ == '__main__':
-    print('duration', make(sys.argv[1],sys.argv[2]))
+    print('duration', make(sys.argv[1],sys.argv[2], '--clear' in sys.argv))
