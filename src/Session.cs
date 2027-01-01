@@ -25,13 +25,10 @@ sealed class Session : IDisposable
     public Action<Caption>? Updated { get; init; }
     int count;
     public bool Connected { get; init; }
-    string? previous, previousResult;
-    long? previousEnd, previousId;
-    public void ResetContext()
-    {
-        previous = previousResult = null;
-        previousEnd = previousId = null;
-    }
+    Lecture lecture = new();
+    // Clearing history can race an in-flight translation. Replace the context
+    // object so its completion cannot repopulate the next request.
+    public void ResetContext() => Interlocked.Exchange(ref lecture, new Lecture());
 
     public bool Sensitive { get; init; }
     public Func<bool>? Quicker { get; init; }
@@ -103,8 +100,7 @@ sealed class Session : IDisposable
         string source = "file", long? speechEnd = null, long? id = null, long? queuedAt = null, Utterance? clip = null)
     {
         int i = ++count;
-        if (clip is { } part && (previousId + 1 != part.Id || part.Start - previousEnd > 3 * 16000))
-            ResetContext();
+        var context = Volatile.Read(ref lecture);
         long Age() => speechEnd.HasValue ? (long)Stopwatch.GetElapsedTime(speechEnd.Value).TotalMilliseconds : -1;
         var started = Stopwatch.GetTimestamp();
         var age = Age();
@@ -138,15 +134,14 @@ sealed class Session : IDisposable
             string translated;
             try
             {
+                string sourceText = Connected ? Lecture.ForTranslation(text) : text;
                 if (Connected && translator is HyTranslator hy)
                 {
-                    translated = await hy.TranslateCurrent(text, previous, previousResult, token);
-                    previous = text.Length <= 200 ? text : null;
-                    previousResult = previous == null ? null : translated;
-                    previousId = id;
-                    previousEnd = clip?.End;
+                    var prior = context.Previous(clip, speechEnd);
+                    translated = await hy.TranslateCurrent(sourceText, prior.Source, prior.Result, token);
+                    context.Remember(sourceText, translated, clip, speechEnd);
                 }
-                else translated = await translator.TranslateAsync(text, token);
+                else translated = await translator.TranslateAsync(sourceText, token);
             }
             catch (InvalidDataException) when (id.HasValue && Updated != null)
             {

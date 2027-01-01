@@ -169,3 +169,22 @@ foreach (string profile in new[]{"--base-en","--tiny-en"})
     }
 }
 Console.WriteLine("PASS English-only language restrictions");
+
+var context = new Lecture();
+var start = new Utterance(1, new float[16000], time, time, "pause", 0, 16000);
+var next = start with { Id = 2, Start = 16000, End = 32000 };
+context.Remember("La cola tiene un límite.", "У очереди есть предел.", start, time);
+Check(context.Previous(next, time+Stopwatch.Frequency).Source == "La cola tiene un límite." &&
+    new Lecture().Previous(next, time).Source == null, "background isolated by source");
+Check(context.Previous(next, time + 6 * Stopwatch.Frequency).Source == null, "clear on idle loopback");
+context.Remember("yes", "да", start, time);
+Check(context.Previous(next with { Id = 3 }, time).Source == null, "clear on sequence gap");
+context.Remember(new string('x',201), "ok", start, time);
+Check(context.Previous(next, time).Source == null, "bounded background");
+Check(Lecture.Echo("У очереди есть предел! А если она полна?", "У очереди есть предел.") &&
+    !Lecture.Echo("А если она полна?", "У очереди есть предел."), "retry echoed background");
+Check(Lecture.ForTranslation("Open Text Content Server, S Q L server y Python") ==
+    "OpenText Content Server, SQL Server y Python" &&
+    Lecture.ForTranslation("example.net, sap, Web reports") == "example.net, sap, Web reports" &&
+    Lecture.Missing("Usamos SQL Server y Python.", "Используем Python.").SequenceEqual(new[]{"SQL Server"}),
+    "exact technical names, no inferred replacement, missing term flagged");

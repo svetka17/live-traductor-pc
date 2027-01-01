@@ -97,7 +97,7 @@ static class LivePipeline
             Report();
             try { await consumer; }
             catch (OperationCanceledException) when (work.IsCancellationRequested && !token.IsCancellationRequested) { }
-            finally { Update(true); }
+            finally { session.ResetContext(); Update(true); }
         }
     }
 }

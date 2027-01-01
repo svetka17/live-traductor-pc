@@ -69,6 +69,22 @@ for language in ['es','en']:
             # The plain English OPUS WAV is already covered by continuous.py.
             if (language,engine,connected)!=('en','--opus',False):
                 run(language,engine,connected,True)
+# Technical questions use new, fictional input. Human review still needed
+# for pronouns and causal links, even if the checks below find no issues.
+for lang, lines in [
+    ("es", ["La cola de SQL Server recibe mensajes.", "¿Y si se llena?", "No borres los mensajes."]),
+    ("en", ["The SQL Server queue receives messages.", "What if it fills up?", "Do not delete the messages."])
+]:
+    for profile in ("--opus","--hy"):
+        for linked in (False,True):
+            cmd = [exe,profile,"--pair",lang+"-ru"] + (["--connected"] if linked else []) + ["--session"]
+            p = subprocess.run(cmd,input="\n".join(lines)+"\n",encoding="utf8",capture_output=True,timeout=240)
+            ru = [s[4:] for s in p.stdout.splitlines() if s.startswith("RU  ")]
+            print("QUESTION",lang,profile,linked,ru,flush=True)
+            assert p.returncode==0 and len(ru)==3 and "SQL Server" not in p.stderr
+            if ("sql server" not in ru[0].lower() or "?" not in ru[1] or ru[0].rstrip(".") in ru[1]
+                or not re.search(r"не удал\w* (?:эти )?сообщени",ru[2].lower())):
+                issues.append("technical_question")
 print("REVIEW",len(issues),"semantic flags", sorted(set(issues)))
 if '--strict' in sys.argv and issues:
     raise SystemExit(1)

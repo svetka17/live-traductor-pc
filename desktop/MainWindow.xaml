@@ -164,6 +164,13 @@
           <TextBlock Text="{Binding Header}" Foreground="{Binding Accent}" FontWeight="SemiBold" FontSize="12"/>
           <TextBlock Text="{Binding Original}" Foreground="#495C76" TextWrapping="Wrap" Margin="0,5,0,0"/>
           <TextBlock Text="{Binding Result}" FontWeight="SemiBold" FontSize="17" TextWrapping="Wrap" Margin="0,4,0,0"/>
+          <TextBlock Text="{Binding Review}" FontSize="12" TextWrapping="Wrap" Foreground="#A04123">
+           <TextBlock.Style>
+            <Style TargetType="TextBlock">
+             <Style.Triggers><DataTrigger Binding="{Binding Review}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+            </Style>
+           </TextBlock.Style>
+          </TextBlock>
           <TextBlock Text="{Binding Timing}" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,4,0,0"/>
           <Button HorizontalAlignment="Right" Padding="6,2" FontSize="12" Content="Копировать" Click="CopyRow"/>
          </StackPanel>

@@ -41,6 +41,9 @@ public partial class MainWindow : Window
                 "limit" => "принудительный разрез", "valley" => "внутренняя пауза",
                 "pause" => "пауза", "idle" => "нет пакетов", _ => "конец входа"
             }) + Environment.NewLine : "";
+        public string Review => Line.Translation is string ru &&
+            Lecture.Missing(Line.Original, ru) is { Length: >0 } terms
+                ? "Сверьте термин в переводе · " + string.Join(", ", terms) : "";
         public string Timing => Line.Times is not { } t ? "" : Span +
             (t.Wait < 0 ? "" : $"Пауза {t.Wait} · ") + (t.Queue < 0 ? "" : $"Очередь {t.Queue} · ") +
             $"Речь {t.Asr}" + (t.Mt is long mt ? $" · Перевод {mt}" : "") +
@@ -276,6 +279,7 @@ public partial class MainWindow : Window
     void LatestClick(object sender, RoutedEventArgs e) { following = true; Log.ScrollToEnd(); }
     void ClearClick(object sender, RoutedEventArgs e)
     {
+        run?.ClearContext();
         cleared.UnionWith(pending.Keys);
         pending.Clear();
         history.Clear();
@@ -396,6 +400,9 @@ public partial class MainWindow : Window
         Pin.IsChecked = false;
         if (Topmost || !overlay.Topmost) throw new InvalidOperationException();
         var test = new Caption("loopback", 1, DateTime.Now, "Gracias", null, false, 0);
+        var technical = new HistoryLine(1, test with { Original = "SQL Server", Translation = "Сервер", Final = true });
+        if (!technical.Review.Contains("SQL Server") || technical.Original != "SQL Server")
+            throw new InvalidOperationException();
         ShowOriginal.IsChecked = false;
         ShowLine(test);
         if (overlay.DisplayText.Contains(test.Original)) throw new InvalidOperationException();

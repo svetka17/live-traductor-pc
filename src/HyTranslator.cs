@@ -72,9 +72,7 @@ sealed class HyTranslator : ITranslator
             try
             {
                 var result = await Infer(text, previous, token);
-                if (!result.Contains("[Source Text]", StringComparison.OrdinalIgnoreCase) &&
-                    !result.Contains("[Background Information]", StringComparison.OrdinalIgnoreCase) &&
-                    !result.Contains(lastResult.TrimEnd('.', '!', '?'), StringComparison.OrdinalIgnoreCase))
+                if (!Lecture.Echo(result, lastResult))
                     return result;
             }
             catch (InvalidDataException) { }

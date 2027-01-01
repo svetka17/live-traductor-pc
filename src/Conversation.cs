@@ -21,6 +21,12 @@ sealed class Conversation(ConversationOptions options, Action<Caption> caption, 
     public Action<Health>? Report { get; init; }
     public void SetShortPause(bool value) => shortPause = value;
 
+    public void ClearContext()
+    {
+        primary?.ResetContext();
+        reply?.ResetContext();
+    }
+
     public void Pause()
     {
         lock (sync)

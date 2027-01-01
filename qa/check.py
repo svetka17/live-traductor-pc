@@ -24,6 +24,9 @@ def write_wave(file, rate, samples):
 
 
 assert "--wav" in run("--help")
+assert not run("--asr-worker", "ggml-base.en.bin", "es", expected=2, stdin="")
+assert not run("--asr-worker", "ggml-tiny.en.bin", "ru", expected=2, stdin="")
+assert not run("--tiny-en", "--pair", "es-ru", "--connected", "--replay", "missing.wav", expected=2)
 assert not run("--text", " ", expected=2)
 assert not run("--text", "Buenos", "--repeat", "0", expected=2)
 assert not run("--wav", "nonexistent-file.wav", expected=1)
