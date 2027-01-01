@@ -2,10 +2,11 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
 
-readonly record struct Utterance(long Id, float[] Audio, long SpeechEnd, long QueuedAt, string Reason, long Start, long End);
+readonly record struct Utterance(long Id, float[] Audio, long SpeechEnd, long QueuedAt, string Reason, long Start, long End,
+    int PauseMs = 440, int Epoch = 0, long Capture = 0);
 
 // PCM16 at 16 kHz. Keep callbacks independent of both inference and console I/O.
-sealed class SpeechGate(bool replay = false, bool shortPause = false, bool sensitive = false, Func<bool>? quicker = null)
+sealed class SpeechGate(bool replay = false, bool shortPause = false, bool sensitive = false, Func<bool>? quicker = null, Func<int>? epoch = null)
 {
     const int FrameSize = 320; // 20 ms
     const int MinSpeechFrames = 6, QuietFrames = 22, PreRollFrames = 10;
@@ -13,7 +14,7 @@ sealed class SpeechGate(bool replay = false, bool shortPause = false, bool sensi
     // Every clip except the final flush consumes at least 4 + 22 frames.
     const int MaxReplayClips = 30 * 50 / (4 + QuietFrames) + 1;
     // Keep file segmentation stable, even if the live setting is enabled.
-    int quietLimit = QuietFrames;
+    int quietLimit = QuietFrames, phraseEpoch;
     long received, accepted, droppedSamples, tooShort, shortSamples, forced, weak, padded;
     bool continuation;
     public GateStats Snapshot()
@@ -63,6 +64,7 @@ sealed class SpeechGate(bool replay = false, bool shortPause = false, bool sensi
         {
             if (voiced == 0)
             {
+                phraseEpoch = epoch?.Invoke() ?? 0;
                 quietLimit = !replay && (quicker?.Invoke() ?? shortPause) ? 16 : QuietFrames;
                 active.AddRange(lead);
                 lead.Clear();
@@ -136,7 +138,7 @@ sealed class SpeechGate(bool replay = false, bool shortPause = false, bool sensi
             if (reason == "limit") forced++;
             long end = framed - retained;
             if (!queue.Writer.TryWrite(new(id, audio, lastVoice, Stopwatch.GetTimestamp(), reason,
-                end - audio.Length, end)))
+                end - audio.Length, end, quietLimit * 20, phraseEpoch)))
             {
                 droppedSamples += audio.Length;
                 Interlocked.Increment(ref dropped);

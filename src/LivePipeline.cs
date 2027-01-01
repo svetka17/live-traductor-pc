@@ -2,12 +2,16 @@ using System.Diagnostics;
 
 static class LivePipeline
 {
+    static long nextCapture;
     public static async Task RunAsync(string kind, string selector, int seconds, Session session,
         CancellationToken token, Action<CaptureState>? meter = null, bool warm = true,
         CancellationToken endCapture = default, Action? fault = null, bool shortPause = false)
     {
         token.ThrowIfCancellationRequested();
-        var gate = new SpeechGate(kind == "replay", shortPause, session.Sensitive, session.Quicker);
+        long capture = Interlocked.Increment(ref nextCapture);
+        int epoch = session.HistoryEpoch?.Invoke() ?? 0;
+        var gate = new SpeechGate(kind == "replay", shortPause, session.Sensitive, session.Quicker, session.HistoryEpoch);
+        var started = DateTimeOffset.Now;
         var packets = new PacketCounter();
         long empty = session.Empty, failed = session.Failures, done = session.Done, queueMs = 0;
         void Update(bool final = false)
@@ -18,7 +22,8 @@ static class LivePipeline
             long noText = Interlocked.Read(ref session.Empty) - empty;
             long errors = Interlocked.Read(ref session.Failures) - failed;
             var info = new Health(kind, g, packets.Breaks, packets.Gaps, noText, errors, completed,
-                final ? g.Clips - g.Dropped - completed - noText - errors : 0, session.SpeechBackend, final ? 0 : Interlocked.Read(ref queueMs));
+                final ? g.Clips - g.Dropped - completed - noText - errors : 0, session.SpeechBackend, final ? 0 : Interlocked.Read(ref queueMs),
+                capture, epoch, final, started, session.Engines);
             session.Report?.Invoke(info);
             if (final) Console.Error.WriteLine(info.Summary);
         }
@@ -49,7 +54,7 @@ static class LivePipeline
                     Console.Error.WriteLine($"source={kind} pending={gate.Reader.Count} id={clip.Id} reason={clip.Reason} from_sample={clip.Start} to_sample={clip.End} samples={clip.Audio.Length} duration_ms={clip.Audio.Length / 16}");
                     if (session.Sensitive) SpeechGate.BoostQuiet(clip.Audio);
                     await session.ProcessAsync(null, clip.Audio, work.Token, kind,
-                        kind == "replay" ? null : clip.SpeechEnd, clip.Id, clip.QueuedAt, clip);
+                        kind == "replay" ? null : clip.SpeechEnd, clip.Id, clip.QueuedAt, clip with { Capture = capture });
                     if (kind == "replay") Update();
                 }
             }
@@ -63,6 +68,8 @@ static class LivePipeline
 
         if (warm) await session.WarmUpAsync(token);
         session.ResetContext();
+        started = DateTimeOffset.Now;
+        if (session.Report != null) Update();
         var consumer = Task.Run(Consume);
         try
         {

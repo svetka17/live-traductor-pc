@@ -18,6 +18,7 @@ sealed class Conversation(ConversationOptions options, Action<Caption> caption, 
     long next;
     bool ready;
     volatile bool shortPause = options.ShortPause;
+    public Func<int>? HistoryEpoch { get; init; }
     public Action<Health>? Report { get; init; }
     public void SetShortPause(bool value) => shortPause = value;
 
@@ -69,6 +70,7 @@ sealed class Conversation(ConversationOptions options, Action<Caption> caption, 
             Connected = options.Connected,
             Sensitive = options.Sensitive,
             Quicker = () => shortPause,
+            HistoryEpoch = HistoryEpoch,
             Report = Report,
             Updated = line =>
             {

@@ -92,7 +92,7 @@ Check(totals.DroppedSamples > 0 && totals.Forced == 1 && totals.Buffered == 0 &&
     totals.Received + totals.Padded == totals.Accepted + totals.Outside + totals.ShortSamples + totals.DroppedSamples,
     "sample accounting after overload");
 var change = false;
-var mutable = new SpeechGate(quicker: () => change);
+var mutable = new SpeechGate(quicker: () => change, epoch: () => change ? 2 : 1);
 mutable.Push(Frames(10, speech), time);
 change = true;
 mutable.Push(Frames(16, 0), time);
@@ -101,6 +101,9 @@ mutable.Push(Frames(6, 0), time);
 mutable.Push(Frames(10, speech), time);
 mutable.Push(Frames(16, 0), time);
 Check(mutable.Reader.Count == 2, "new endpoint at next speech boundary");
+Check(mutable.Reader.TryRead(out var oldClip) && oldClip.Epoch == 1 && oldClip.PauseMs == 440 &&
+    mutable.Reader.TryRead(out var newClip) && newClip.Epoch == 2 && newClip.PauseMs == 320,
+    "queued clips retain their own history epoch and effective pause");
 var continuous = new SpeechGate();
 continuous.Push(Frames(210, speech), time);
 continuous.Push(Frames(8, 0), time);
@@ -134,7 +137,7 @@ foreach (var path in args)
     var h = session.Updates.Last();
     var g = h.Gate;
     Check(h.Done == g.Clips && h.Done >= 4 && g.Pending == 0 && h.QueueMs == 0 &&
-        session.Updates.SkipLast(1).Select(x => x.Done).SequenceEqual(Enumerable.Range(1,(int)h.Done).Select(i => (long)i)),
+        h.Terminal && h.Capture > 0 && session.Updates[0].Done == 0 && session.Updates.Skip(1).SkipLast(1).Select(x => x.Done).SequenceEqual(Enumerable.Range(1,(int)h.Done).Select(i => (long)i)),
         "WAV progress per clip and queue drained before completion");
     Check(g.Accepted + g.Outside == g.Received + g.Padded && g.Dropped == 0 && g.Short == 0 &&
         g.Accepted == session.Samples && g.Received == Wave.Read(path).Length, "fixture accounting");

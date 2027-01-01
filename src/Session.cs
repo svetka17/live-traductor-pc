@@ -11,6 +11,18 @@ sealed class Session : IDisposable
     static string HyPath => Path.Combine(AppContext.BaseDirectory, "models", ModelFiles.Hy);
     public string SpeechBackend => recognizer is GpuSpeech gpu
         ? gpu.OnCpu ? "ASR CPU (резерв)" : gpu.AdapterReady ? "ASR Vulkan · адаптер найден" : "ASR Vulkan (запрос)" : "ASR CPU";
+    public Execution Engines => new(recognizer switch
+    {
+        null => "off", GpuSpeech { OnCpu: true } => "cpu_fallback",
+        GpuSpeech { AdapterReady: true } => "vulkan_adapter_detected",
+        GpuSpeech => "vulkan_requested", _ => "cpu"
+    }, translator switch
+    {
+        null => "off", OpusTranslator => "cpu",
+        HyTranslator { RequestedVulkan: true } => "vulkan0_requested",
+        _ when requestedGpu => "cpu_fallback", _ => "cpu"
+    });
+    public Func<int>? HistoryEpoch { get; init; }
     public string Backend => SpeechBackend + " · " + TranslationBackend;
     string TranslationBackend => translator switch
     {
@@ -102,6 +114,8 @@ sealed class Session : IDisposable
     {
         int i = ++count;
         var context = Volatile.Read(ref lecture);
+        // A clip already waiting in the queue before Clear must not seed new context.
+        if (clip is { } old && old.Epoch != (HistoryEpoch?.Invoke() ?? 0)) context = new Lecture();
         long Age() => speechEnd.HasValue ? (long)Stopwatch.GetElapsedTime(speechEnd.Value).TotalMilliseconds : -1;
         var started = Stopwatch.GetTimestamp();
         var age = Age();
@@ -122,7 +136,8 @@ sealed class Session : IDisposable
         if (speechEnd.HasValue) time = time.AddMilliseconds(-Age());
         var stages = StageTimes.Measure(speechEnd, queuedAt, started, asr);
         var caption = new Caption(source, id ?? i, time, text, null, translator == null, Age(), stages, Transcript: translator == null,
-            StartSample: clip?.Start, EndSample: clip?.End, Boundary: clip?.Reason);
+            StartSample: clip?.Start, EndSample: clip?.End, Boundary: clip?.Reason,
+            Trace: clip is { } c ? new ClipTrace(c.Capture, c.Id, c.Epoch, c.PauseMs, Engines) : null);
         Updated?.Invoke(caption);
         if (Updated == null)
         {
@@ -149,7 +164,8 @@ sealed class Session : IDisposable
                 ResetContext();
                 Interlocked.Increment(ref Failures);
                 Console.Error.WriteLine($"source={source} id={id} mt_failed=1");
-                Updated(caption with { Final = true, LatencyMs = Age() });
+                Updated(caption with { Final = true, LatencyMs = Age(),
+                    Times = stages with { Mt = timer.ElapsedMilliseconds - mtStart } });
                 return;
             }
             token.ThrowIfCancellationRequested();

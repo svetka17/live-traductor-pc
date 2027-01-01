@@ -4,6 +4,8 @@ sealed class Session
     public long Done, Samples;
     public long Empty = 0, Failures = 0;
     public bool Sensitive => true;
+    public Func<int>? HistoryEpoch { get; init; }
+    public Execution Engines => new("test", "test");
     public Func<bool>? Quicker => null;
     public string SpeechBackend => "test";
     public List<Health> Updates { get; } = [];

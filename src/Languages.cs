@@ -31,8 +31,12 @@ sealed record Direction(string From, string To)
     }
 }
 
+// Identifiers are process-local. Never include a selector, path, or native device name.
+sealed record Execution(string Asr, string Mt);
+sealed record ClipTrace(long Capture, long Clip, int Epoch, int PauseMs, Execution Engines);
+
 sealed record Caption(string Source, long Id, DateTime Time, string Original, string? Translation,
-    bool Final, long LatencyMs, StageTimes? Times = null, bool Transcript = false, long? StartSample = null, long? EndSample = null, string? Boundary = null);
+    bool Final, long LatencyMs, StageTimes? Times = null, bool Transcript = false, long? StartSample = null, long? EndSample = null, string? Boundary = null, ClipTrace? Trace = null);
 
 sealed record StageTimes(long Wait, long Queue, long Asr, long? Mt, long? SpeechEnd)
 {
@@ -58,7 +62,8 @@ readonly record struct GateStats(long Received, long Accepted, long DroppedSampl
 }
 
 sealed record Health(string Kind, GateStats Gate, long Discontinuities, long GapSamples,
-    long Empty, long Failures, long Done, long Cancelled, string Backend, long QueueMs)
+    long Empty, long Failures, long Done, long Cancelled, string Backend, long QueueMs, long Capture = 0, int Epoch = 0,
+    bool Terminal = false, DateTimeOffset? Started = null, Execution? Engines = null)
 {
     public string Summary => $"source={Kind} received={Gate.Received} padded={Gate.Padded} queued_samples={Gate.Accepted} " +
         $"outside={Gate.Outside} short={Gate.Short} short_samples={Gate.ShortSamples} weak={Gate.Weak} " +
