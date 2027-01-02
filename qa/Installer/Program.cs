@@ -46,6 +46,20 @@ var progress = new Progress<string>();
 var folder = Directory.CreateTempSubdirectory("Модели с пробелами ");
 try
 {
+    var dir = folder.CreateSubdirectory("opus");
+    foreach (var name in ModelFiles.Required("--opus", false, true, "es", true))
+    {
+        using var blank = File.Create(Path.Combine(folder.FullName, name));
+        blank.SetLength(ModelFiles.Size(name));
+    }
+    try { ModelFiles.Check(folder.FullName, "--opus", false, true, "es", true); throw new Exception("Bad checksum"); }
+    catch (InvalidDataException ex) when (ex.Message.Contains("SHA-256")) { }
+    File.Delete(Path.Combine(dir.FullName, ModelFiles.Past));
+    ModelFiles.Check(folder.FullName, "--opus", false, true, "es");
+    try { ModelFiles.Check(folder.FullName, "--opus", false, true, "es", true); throw new Exception("Missing KV"); }
+    catch (InvalidDataException ex) when (ex.Message.Contains(ModelFiles.Past)) { }
+    dir.Delete(true);
+    Console.WriteLine("PASS KV rejects wrong hash and missing file, legacy preflight unaffected");
     var fake = new InvalidModel();
     using var client = new HttpClient(fake);
     Task Check(CancellationToken token = default) => Installer.Prepare(folder.FullName, names, client, progress, token);
