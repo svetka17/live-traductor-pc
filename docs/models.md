@@ -6,6 +6,19 @@
 
 Если PowerShell блокирует `Get-Models.ps1`, скачайте файлы через браузер. Все ссылки ниже ведут на закреплённые версии данных на Hugging Face. Запускать скрипт, менять политику Windows или входить в аккаунт не требуется.
 
+### Декодеры KV Cache
+
+Дополнение к четырём прежним файлам OPUS. Сохраните файл нужного языка рядом с `decoder_model_quantized.onnx`, оставив оба декодера. Для возврата к базовой схеме снимите флажок. При включении KV проверяются точные размеры и SHA-256 пяти файлов OPUS. При несовпадении приложение прекращает запуск этого режима, существующие файлы не перезаписываются.
+
+| Дополнительный файл | SHA-256 |
+|---|---|
+| [`models/opus/decoder_with_past_model_quantized.onnx`](https://huggingface.co/Xenova/opus-mt-es-ru/resolve/268ccd60bde3cabde17068d482ca6930512f1a85/onnx/decoder_with_past_model_quantized.onnx) | `e45661b741c29deffac10e90913b2ce2810b11669c9124b3a79410eeab5f3f02` |
+| [`models/opus-en/decoder_with_past_model_quantized.onnx`](https://huggingface.co/Xenova/opus-mt-en-ru/resolve/e050376e960175e8ddc5cff85025dc8436cddd68/onnx/decoder_with_past_model_quantized.onnx) | `7946cca821e951629360b4bd12e7965318f777c06c4f0d5443c82197b3b8f169` |
+
+Оба репозитория Xenova публичны, gated=false по API. У исходных моделей Helsinki-NLP ES и EN указана Apache-2.0. У ONNX-конверсий отдельного значения license в метаданных нет. Эти графы в ZIP не распространяются. Проверены метаданные LFS, наличие записей и config.json, фактическое получение и запуск дополнительных весов ещё требуют локального теста. Размеры with_past в байтах составляют 55 760 002 для ES и 55 289 410 для EN. Ревизии совпадают со словарями, source.spm, энкодерами и обычными декодерами.
+
+Проверенные по метаданным альтернативы `onnx/decoder_model_merged_quantized.onnx` в тех же ревизиях не используются. ES занимает 59 402 168 байт с SHA-256 `70fed4fafbc55053da784680b37745224210da4678fbaf69d92c1f6dec3f4e00`, EN занимает 58 931 576 байт с SHA-256 `7efefcd793a5663bc204224a92a123524f3dfe2ffad59e5f73d6734d1b11ad04`. Отдельный граф позволяет сохранить существующий первый проход и обойтись без управления ветвями и пустыми входами merged. Недостаток — одновременное хранение двух сессий декодера.
+
 ### Base + OPUS для EN → RU
 
 1. Откройте папку с `LiveTraductor.exe`. Проверьте, есть ли в ней `models/ggml-base.bin`. Если Base + Hy уже работает, эту модель можно использовать повторно. Если файла нет, скачайте его из [таблицы общих файлов](#общие-файлы).
@@ -104,7 +117,7 @@ certutil -hashfile "models\opus-en\decoder_model_quantized.onnx" SHA256
 - [Whisper.net.Runtime.Vulkan 1.9.6](https://www.nuget.org/packages/Whisper.net.Runtime.Vulkan/1.9.6) для Windows x64, MIT. Отдельный процесс изолирует выбор нативной библиотеки от CPU. [NVIDIA указывает GTX 1070 в списке Pascal с Vulkan](https://developer.nvidia.com/vulkan-driver). Требуется совместимый драйвер. В таблице импортов DLL Vulkan проверены зависимости от vulkan-1.dll, VCOMP140, MSVCP140 и VCRUNTIME140/140_1. Поддержка API не гарантирует успешную загрузку этой библиотеки, использование конкретного устройства или выигрыш в скорости.
 
 - Многоязычный [Whisper tiny](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-tiny.bin) — 77 691 713 байт, MIT.
-- [Helsinki-NLP OPUS-MT ES → RU](https://huggingface.co/Helsinki-NLP/opus-mt-es-ru) — Apache-2.0 согласно карточке исходной модели. Для локального эксперимента взяты [конвертированные ONNX-графы Xenova](https://huggingface.co/Xenova/opus-mt-es-ru/tree/268ccd60bde3cabde17068d482ca6930512f1a85) с INT8, словарём и source.spm, суммарно 114 702 555 байт. У конверсии отдельно не указана лицензия. Веса не распространяются. Все четыре файла получены без аккаунта, для ручной установки разместить в models/opus без вложенной папки onnx. В отличие от стандартного поиска по нескольким гипотезам здесь используется жадный декодер без кэша. Контролировать сокращения фраз и названия продуктов.
+- [Helsinki-NLP OPUS-MT ES → RU](https://huggingface.co/Helsinki-NLP/opus-mt-es-ru) — Apache-2.0 согласно карточке исходной модели. Для локального эксперимента взяты [конвертированные ONNX-графы Xenova](https://huggingface.co/Xenova/opus-mt-es-ru/tree/268ccd60bde3cabde17068d482ca6930512f1a85) с INT8, словарём и source.spm, суммарно 114 702 555 байт. У конверсии отдельно не указана лицензия. Веса не распространяются. Все четыре файла получены без аккаунта, для ручной установки разместить в models/opus без вложенной папки onnx. В отличие от стандартного поиска по нескольким гипотезам здесь по умолчанию используется жадный декодер без кэша. Контролировать сокращения фраз и названия продуктов.
 - Microsoft.ML.Tokenizers 2.0.0, Microsoft.ML.OnnxRuntime 1.23.2 и Managed, LLamaSharp.Backend.Vulkan 1.1.2, NAudio.Wasapi и Core 2.3.0 — MIT по nuspec и файлам лицензий NuGet. Проверять также third-party notices нативных библиотек.
 - [GTX 1070](https://developer.nvidia.com/cuda/gpus/legacy) относится к Pascal, compute capability 6.1. [CUDA 13 исключила компиляцию под архитектуры до 7.5](https://developer.nvidia.com/blog/navigating-gpu-architecture-support-a-guide-for-nvidia-cuda-developers/). Для эксперимента выбран [Vulkan в llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/docs/build.md), без установки CUDA Toolkit. Совместимость с конкретным драйвером и скорость не подтверждены. На машине с несколькими GPU индекс 0 может принадлежать другой карте. ASR работает на CPU.
 
