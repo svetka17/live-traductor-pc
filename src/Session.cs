@@ -28,6 +28,7 @@ sealed partial class Session : IDisposable
     string TranslationBackend => translator switch
     {
         null => "без перевода",
+        OpusTranslator { CacheEnabled: true } => "OPUS · CPU · KV включён",
         OpusTranslator => "OPUS · CPU",
         HyTranslator { RequestedVulkan: true } => "Hy · Vulkan0 запрошен",
         _ when requestedGpu => "Hy · CPU (Vulkan недоступен, повторите после перезапуска)",
@@ -50,7 +51,7 @@ sealed partial class Session : IDisposable
     public Action<Health>? Report { get; init; }
     public long Empty, Failures, Done;
 
-    public Session(bool audio, bool translate, string profile, Stopwatch clock, Direction? languages = null, bool speechGpu = false)
+    public Session(bool audio, bool translate, string profile, Stopwatch clock, Direction? languages = null, bool speechGpu = false, bool kv = false)
     {
         selectedProfile = profile;
         direction = languages ?? Direction.Default;
@@ -60,7 +61,7 @@ sealed partial class Session : IDisposable
             profile.EndsWith("-auto", StringComparison.Ordinal) && OperatingSystem.IsWindows()
             && File.Exists(Path.Combine(Environment.SystemDirectory, "vulkan-1.dll"));
         var root = Path.Combine(AppContext.BaseDirectory, "models");
-        ModelFiles.Check(root, profile, audio, translate, direction.From);
+        ModelFiles.Check(root, profile, audio, translate, direction.From, kv);
 
         var load = Stopwatch.StartNew();
         var asr = Path.Combine(root, ModelFiles.SpeechModel(profile));
@@ -71,7 +72,7 @@ sealed partial class Session : IDisposable
         {
             if (translate)
                 translator = ModelFiles.IsOpus(profile)
-                    ? new OpusTranslator(Path.Combine(root, ModelFiles.OpusFolder(direction.From)), threads, direction.From)
+                    ? new OpusTranslator(Path.Combine(root, ModelFiles.OpusFolder(direction.From)), threads, direction.From, kv)
                     : new HyTranslator(HyPath, threads, requestedGpu, direction);
         }
         catch { recognizer?.Dispose(); throw; }
@@ -211,7 +212,8 @@ sealed partial class Session : IDisposable
         finally { recognizer?.Dispose(); }
         if (cliMeasurements.Count != 0)
         {
-            var settings = MtDiagnostics.Settings(selectedProfile, direction.From, false, [Engines.Mt]);
+            var settings = MtDiagnostics.Settings(selectedProfile, direction.From, false, [Engines.Mt],
+                translator is OpusTranslator { CacheEnabled: true }, cliMeasurements);
             var metrics = MtDiagnostics.Summary(cliMeasurements, MtDiagnostics.PeakMiB());
             Console.Error.WriteLine("mt_summary_json=" + JsonSerializer.Serialize(new
                 { schema = MtDiagnostics.Schema, translation_settings = settings, translation_summary = metrics }));

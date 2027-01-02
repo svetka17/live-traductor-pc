@@ -7,4 +7,7 @@
     <InvariantGlobalization>false</InvariantGlobalization>
   </PropertyGroup>
   <Import Project="Engines.props" />
+  <ItemGroup>
+    <EmbeddedResource Include="../desktop/models.txt" LogicalName="PinnedModels" />
+  </ItemGroup>
 </Project>

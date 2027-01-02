@@ -9,6 +9,10 @@ sealed class MtProbe
     int? input, unknown, output, iterations;
     double? tokenization, encoder, decoder, firstToken, firstChunk;
     int attempts;
+    bool? cacheRequested;
+    int? cacheSteps;
+    public void Opus(bool requested) { cacheRequested = requested; cacheSteps = 0; }
+    public void CacheStep() => cacheSteps++;
     public string? Reason { get; set; }
 
     public void Attempt() { attempts++; Reason = null; }
@@ -60,7 +64,8 @@ sealed class MtProbe
             Reason ?? (status == "ok" ? "stream_end" : "error");
         return new(status, reason, input, output, unknown, tokenization, encoder, decoder,
             firstToken, total, decoder > 0 && output > 0 ? output * 1000d / decoder : null,
-            iterations, firstChunk, attempts);
+            iterations, firstChunk, attempts, cacheRequested,
+            cacheSteps.HasValue ? cacheSteps > 0 : null, cacheSteps);
     }
 }
 
@@ -69,7 +74,8 @@ static class MtDiagnostics
     public const string Schema = "LiveTraductor/2";
     public static int VocabularySize(string language) => language == "en" ? 62518 : 63430;
 
-    public static object? Settings(string profile, string language, bool only, IEnumerable<string> observations)
+    public static object? Settings(string profile, string language, bool only, IEnumerable<string> observations,
+        bool kv = false, IEnumerable<MtMeasurement>? metrics = null)
     {
         if (only) return null;
         bool opus = ModelFiles.IsOpus(profile);
@@ -81,11 +87,18 @@ static class MtDiagnostics
             tokenizer = opus ? "SentencePiece source.spm + Marian vocab.json" : "GGUF embedded (llama.cpp)",
             vocabulary_size = opus ? VocabularySize(language) : (int?)null,
             decoding_algorithm = "greedy", beam_size = opus ? 1 : (int?)null,
-            kv_cache_requested = opus ? false : (bool?)null,
-            kv_cache_actually_used = opus ? false : (bool?)null,
+            kv_cache_requested = opus ? kv : (bool?)null,
+            kv_cache_actually_used = opus ? kv ? ObservedCache(metrics) : false : (bool?)null,
+            incremental_graph = opus && kv ? ModelFiles.Past : null,
             backend = opus || evidence.Length > 0 && evidence.All(x => x is "cpu" or "cpu_fallback") ? "cpu" : null,
             backend_evidence = evidence
         };
+    }
+
+    static bool? ObservedCache(IEnumerable<MtMeasurement>? values)
+    {
+        var flags = values?.Select(m => m.kv_cache_actually_used).OfType<bool>().ToArray();
+        return flags is { Length: > 0 } ? flags.Any(x => x) : null;
     }
 
     public static long? PeakMiB()
@@ -117,6 +130,8 @@ static class MtDiagnostics
         return new
         {
             requests = all.Length, successes = valid.Length,
+            kv_cache_used_requests = all.Count(m => m.kv_cache_actually_used == true),
+            kv_cache_steps = Sum(m => m.kv_cache_steps),
             errors = all.Count(m => m.status == "error"), cancelled = all.Count(m => m.status == "cancelled"),
             input_tokens = Sum(m => m.input_tokens), output_tokens = Sum(m => m.output_tokens),
             unknown_tokens = Sum(m => m.unknown_tokens),

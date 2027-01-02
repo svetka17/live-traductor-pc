@@ -9,4 +9,7 @@
   <ItemGroup>
     <Compile Include="../../src/*.cs" Exclude="../../src/Program.cs" Link="Core/%(Filename)%(Extension)" />
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="../../desktop/models.txt" LogicalName="PinnedModels" />
+  </ItemGroup>
 </Project>
