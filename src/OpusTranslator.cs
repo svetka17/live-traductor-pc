@@ -14,13 +14,15 @@ sealed partial class OpusTranslator : ITranslator
     readonly InferenceSession encoder;
     readonly InferenceSession decoder;
     readonly InferenceSession? past;
+    public int Beam { get; }
     public bool CacheEnabled => past != null;
     readonly SentencePieceTokenizer tokenizer;
     readonly Dictionary<string, int> vocab;
     readonly string[] pieces;
 
-    public OpusTranslator(string folder, int threads, string language, bool kv = false)
+    public OpusTranslator(string folder, int threads, string language, bool kv = false, int beam = 1)
     {
+        Beam = beam is 1 or 2 or 4 ? beam : throw new InvalidDataException("Ширина поиска OPUS должна быть 1, 2 или 4.");
         string FilePath(string name)
         {
             var path = Path.Combine(folder, name);
@@ -61,7 +63,7 @@ sealed partial class OpusTranslator : ITranslator
     public Task<string> TranslateAsync(string text, CancellationToken token, MtProbe? probe = null)
     {
         probe?.Attempt();
-        probe?.Opus(CacheEnabled);
+        probe?.Opus(CacheEnabled, Beam);
         if (text.Length > 400) throw new InvalidDataException("Сократите исходную фразу.");
         long tokenizeAt = Stopwatch.GetTimestamp();
         var ids = tokenizer.EncodeToTokens(text.Normalize(NormalizationForm.FormKC), out _)
@@ -74,6 +76,7 @@ sealed partial class OpusTranslator : ITranslator
         long encoderAt = Stopwatch.GetTimestamp();
         using var hidden = encoder.Run(run, ["input_ids", "attention_mask"], [input, mask], ["last_hidden_state"]);
         probe?.Encoded(encoderAt);
+        if (Beam > 1) return Task.FromResult(TranslateBeam(run, mask, hidden.First(), ids.Length, token, probe));
         var generated = new List<long> { start };
         var result = new StringBuilder();
         using var cache = past == null ? null : new OpusCache(decoder, past);
@@ -104,6 +107,7 @@ sealed partial class OpusTranslator : ITranslator
                 }
                 return Task.FromResult(translation);
             }
+            cache?.Advance();
             generated.Add(best);
             result.Append(pieces[best]);
         }

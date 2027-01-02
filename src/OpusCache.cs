@@ -2,7 +2,7 @@ using Microsoft.ML.OnnxRuntime;
 
 // Split Marian decoder. One instance of this state per translation, never per session.
 // The session owns the graphs. This object owns the two live generations of OrtValues.
-// Batch axis 0 is reserved for future hypothesis selection (currently batch 1 only).
+// Batch 1 per path. Siblings borrow the same read-only parent, never each other's outputs.
 sealed class OpusCache(InferenceSession first, InferenceSession next) : IDisposable
 {
     static readonly string[] Self = Names("decoder"), Cross = Names("encoder");
@@ -15,7 +15,22 @@ sealed class OpusCache(InferenceSession first, InferenceSession next) : IDisposa
     const string Ids = "input_ids", Mask = "encoder_attention_mask", Hidden = "encoder_hidden_states";
     internal const string Problem = "Несовместимый граф KV OPUS. Проверьте комплект через «Модели» или отключите KV Cache.";
     readonly bool needsHidden = next.InputMetadata.ContainsKey(Hidden);
-    IDisposableReadOnlyCollection<OrtValue>? initial, current;
+    IDisposableReadOnlyCollection<OrtValue>? initial;
+    List<IDisposableReadOnlyCollection<OrtValue>> parents = new(4), pending = new(4);
+
+    static void Release(List<IDisposableReadOnlyCollection<OrtValue>> results)
+    {
+        foreach (var result in results) result.Dispose();
+        results.Clear();
+    }
+
+    public void Advance()
+    {
+        // All children have finished reading the previous depth. Each output
+        // collection has exactly one owner regardless of rank or fan-out.
+        Release(parents);
+        (parents, pending) = (pending, parents);
+    }
 
     public static void Validate(InferenceSession first, InferenceSession next, int vocabulary)
     {
@@ -48,7 +63,7 @@ sealed class OpusCache(InferenceSession first, InferenceSession next) : IDisposa
 
     // Borrowed result is valid until the next step or disposal. No tensor copies.
     public OrtValue Step(RunOptions run, OrtValue id, OrtValue mask, OrtValue hidden,
-        int length, int sourceLength, int vocabulary, MtProbe? probe)
+        int length, int sourceLength, int vocabulary, MtProbe? probe, int parent = 0)
     {
         bool prefill = initial == null;
         var names = new List<string> { Ids, Mask };
@@ -57,7 +72,7 @@ sealed class OpusCache(InferenceSession first, InferenceSession next) : IDisposa
         if (!prefill)
         {
             names.AddRange(All.Select(n => "past_key_values." + n));
-            values.AddRange((current ?? initial!).Skip(1).Take(Self.Length));
+            values.AddRange((length == 2 ? initial! : parents[parent]).Skip(1).Take(Self.Length));
             values.AddRange(initial!.Skip(1 + Self.Length));
         }
         var result = (prefill ? first : next).Run(run, names, values, prefill ? InitialOutputs : NextOutputs);
@@ -77,9 +92,7 @@ sealed class OpusCache(InferenceSession first, InferenceSession next) : IDisposa
         if (prefill) initial = result;
         else
         {
-            var previous = current;
-            current = result;
-            previous?.Dispose();
+            pending.Add(result);
             probe?.CacheStep();
         }
         return result.First();
@@ -87,7 +100,8 @@ sealed class OpusCache(InferenceSession first, InferenceSession next) : IDisposa
 
     public void Dispose()
     {
-        current?.Dispose();
+        Release(pending);
+        Release(parents);
         initial?.Dispose();
     }
 }

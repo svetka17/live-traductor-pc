@@ -39,7 +39,10 @@ sealed record MtMeasurement(string status, string finish_reason, int? input_toke
     int? unknown_tokens, double? tokenization_ms, double? encoder_ms, double? decoder_ms, double? ttft_ms,
     double total_translation_ms, double? generation_tokens_per_second, int? decoder_iterations,
     double? first_chunk_ms, int attempts, bool? kv_cache_requested = null,
-    bool? kv_cache_actually_used = null, int? kv_cache_steps = null);
+    bool? kv_cache_actually_used = null, int? kv_cache_steps = null,
+    string? decoding_algorithm = null, int? beam_size = null, int? decoder_calls = null,
+    double? mean_iteration_ms = null, double? log_probability = null, double? normalized_score = null,
+    string? search_stop = null, double? length_penalty = null);
 
 sealed record Caption(string Source, long Id, DateTime Time, string Original, string? Translation,
     bool Final, long LatencyMs, StageTimes? Times = null, bool Transcript = false, long? StartSample = null, long? EndSample = null, string? Boundary = null, ClipTrace? Trace = null, MtMeasurement? TranslationStats = null);
@@ -95,4 +98,4 @@ sealed class PacketCounter
 }
 
 sealed record ConversationOptions(string Kind, string Output, string Mic, string Profile, Direction Pair,
-    bool Transcribe, bool Hold, bool ShortPause = false, bool SpeechGpu = false, bool Sensitive = false, bool Connected = false, bool Kv = false);
+    bool Transcribe, bool Hold, bool ShortPause = false, bool SpeechGpu = false, bool Sensitive = false, bool Connected = false, bool Kv = false, int Beam = 1);

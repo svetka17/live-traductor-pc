@@ -51,8 +51,10 @@ sealed partial class Session : IDisposable
     public Action<Health>? Report { get; init; }
     public long Empty, Failures, Done;
 
-    public Session(bool audio, bool translate, string profile, Stopwatch clock, Direction? languages = null, bool speechGpu = false, bool kv = false)
+    public Session(bool audio, bool translate, string profile, Stopwatch clock, Direction? languages = null, bool speechGpu = false, bool kv = false, int beam = 1)
     {
+        if (beam != 1 && (!translate || !ModelFiles.IsOpus(profile) || beam is not (2 or 4)))
+            throw new InvalidDataException("Beam Search доступен только для перевода OPUS с шириной 2 или 4.");
         selectedProfile = profile;
         direction = languages ?? Direction.Default;
         direction.Validate(translate, profile);
@@ -72,7 +74,7 @@ sealed partial class Session : IDisposable
         {
             if (translate)
                 translator = ModelFiles.IsOpus(profile)
-                    ? new OpusTranslator(Path.Combine(root, ModelFiles.OpusFolder(direction.From)), threads, direction.From, kv)
+                    ? new OpusTranslator(Path.Combine(root, ModelFiles.OpusFolder(direction.From)), threads, direction.From, kv, beam)
                     : new HyTranslator(HyPath, threads, requestedGpu, direction);
         }
         catch { recognizer?.Dispose(); throw; }
@@ -213,7 +215,7 @@ sealed partial class Session : IDisposable
         if (cliMeasurements.Count != 0)
         {
             var settings = MtDiagnostics.Settings(selectedProfile, direction.From, false, [Engines.Mt],
-                translator is OpusTranslator { CacheEnabled: true }, cliMeasurements);
+                translator is OpusTranslator { CacheEnabled: true }, cliMeasurements, (translator as OpusTranslator)?.Beam ?? 1);
             var metrics = MtDiagnostics.Summary(cliMeasurements, MtDiagnostics.PeakMiB());
             Console.Error.WriteLine("mt_summary_json=" + JsonSerializer.Serialize(new
                 { schema = MtDiagnostics.Schema, translation_settings = settings, translation_summary = metrics }));

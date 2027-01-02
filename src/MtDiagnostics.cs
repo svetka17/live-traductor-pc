@@ -11,7 +11,25 @@ sealed class MtProbe
     int attempts;
     bool? cacheRequested;
     int? cacheSteps;
-    public void Opus(bool requested) { cacheRequested = requested; cacheSteps = 0; }
+    int? width, calls;
+    double? logP, score;
+    string? searchStop;
+    public void Opus(bool requested, int beam = 1) { width = beam; cacheRequested = requested; cacheSteps = 0; }
+    public void BeamCall() => calls++;
+    public void BeamIteration(bool candidate)
+    {
+        iterations++;
+        if (candidate) firstToken ??= Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+    }
+    public void Winner(int count, double probability, double normalized, string stop)
+    {
+        EndDecoder();
+        output = count;
+        logP = probability;
+        score = normalized;
+        searchStop = stop;
+        Reason = "eos";
+    }
     public void CacheStep() => cacheSteps++;
     public string? Reason { get; set; }
 
@@ -28,12 +46,13 @@ sealed class MtProbe
 
     public void StartDecoder()
     {
-        output = iterations = 0;
+        output = iterations = calls = 0;
         decoderStart = Stopwatch.GetTimestamp();
     }
 
     public void Selected(int id)
     {
+        calls++;
         iterations++;
         if (id == 0)
         {
@@ -65,7 +84,10 @@ sealed class MtProbe
         return new(status, reason, input, output, unknown, tokenization, encoder, decoder,
             firstToken, total, decoder > 0 && output > 0 ? output * 1000d / decoder : null,
             iterations, firstChunk, attempts, cacheRequested,
-            cacheSteps.HasValue ? cacheSteps > 0 : null, cacheSteps);
+            cacheSteps.HasValue ? cacheSteps > 0 : null, cacheSteps,
+            width > 1 ? "beam_search" : width == 1 ? "greedy" : null, width, calls,
+            iterations > 0 && status == "ok" ? decoder / iterations : null, logP, score,
+            searchStop, width > 1 ? 1d : null);
     }
 }
 
@@ -75,7 +97,7 @@ static class MtDiagnostics
     public static int VocabularySize(string language) => language == "en" ? 62518 : 63430;
 
     public static object? Settings(string profile, string language, bool only, IEnumerable<string> observations,
-        bool kv = false, IEnumerable<MtMeasurement>? metrics = null)
+        bool kv = false, IEnumerable<MtMeasurement>? metrics = null, int beam = 1)
     {
         if (only) return null;
         bool opus = ModelFiles.IsOpus(profile);
@@ -86,7 +108,9 @@ static class MtDiagnostics
             inference_engine = opus ? "ONNX Runtime 1.23.2" : "LLamaSharp 1.1.2 / llama.cpp",
             tokenizer = opus ? "SentencePiece source.spm + Marian vocab.json" : "GGUF embedded (llama.cpp)",
             vocabulary_size = opus ? VocabularySize(language) : (int?)null,
-            decoding_algorithm = "greedy", beam_size = opus ? 1 : (int?)null,
+            decoding_algorithm = opus && beam > 1 ? "beam_search" : "greedy", beam_size = opus ? beam : (int?)null,
+            length_penalty = opus && beam > 1 ? 1d : (double?)null,
+            max_decoder_iterations = opus ? 128 : (int?)null,
             kv_cache_requested = opus ? kv : (bool?)null,
             kv_cache_actually_used = opus ? kv ? ObservedCache(metrics) : false : (bool?)null,
             incremental_graph = opus && kv ? ModelFiles.Past : null,
@@ -136,6 +160,8 @@ static class MtDiagnostics
             input_tokens = Sum(m => m.input_tokens), output_tokens = Sum(m => m.output_tokens),
             unknown_tokens = Sum(m => m.unknown_tokens),
             decoder_iterations = Sum(m => m.decoder_iterations),
+            decoder_calls = Sum(m => m.decoder_calls),
+            mean_iteration_ms = Distribution(valid.Select(m => m.mean_iteration_ms)),
             total_translation_ms = Distribution(valid.Select(m => (double?)m.total_translation_ms)),
             ttft_ms = Distribution(valid.Select(m => m.ttft_ms)),
             tokenization_ms = Distribution(valid.Select(m => m.tokenization_ms)),
