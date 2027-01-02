@@ -1,0 +1,4 @@
+Ana creó una copia de seguridad.
+Después la guardó en el servidor.
+No borres la copia.
+Por eso usamos SQL Server y Python para comprobar que los diecisiete archivos de los siete usuarios siguen disponibles antes de trasladar la información al nuevo servidor de la empresa sin perder ninguno de los documentos originales.

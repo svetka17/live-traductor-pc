@@ -3,7 +3,7 @@ using System.Text.Json;
 
 // One serial consumer owns the native contexts for the entire run.
 // Only opt-in Hy translation can see the preceding successful source in this capture.
-sealed class Session : IDisposable
+sealed partial class Session : IDisposable
 {
     readonly IRecognizer? recognizer;
     ITranslator? translator;

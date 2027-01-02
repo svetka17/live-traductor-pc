@@ -38,6 +38,9 @@ jobs:
           $process = Start-Process -FilePath 'artifacts/Панель WPF/LiveTraductor.exe' -ArgumentList '--ui-smoke' -PassThru
           if (!$process.WaitForExit(60000)) { throw 'GUI did not close' }
           if ($process.ExitCode) { throw "GUI smoke test failed ($($process.ExitCode))" }
+          python qa/check.py 'artifacts/Панель WPF/LiveTraductor.Cli.exe'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python qa/baseline.py --check-fixtures 'artifacts/Панель WPF/docs'
       - name: Check TXT snapshots and privacy across sources, pauses and model changes
         run: dotnet run --project qa/Reports -c Release
       - name: Check speech boundaries and bounded queue
@@ -74,6 +77,10 @@ jobs:
           dotnet run --project qa/Audio -c Release -- artifacts/stream-es.wav artifacts/stream.wav artifacts/control-es.wav
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet build qa/Conversation -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m pip install onnx==1.19.1 sentencepiece==0.2.1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python qa/mt_graphs.py
       - name: Download and verify models only on explicit manual request
         if: github.event_name == 'workflow_dispatch' && inputs.download_models == true
         id: prepare

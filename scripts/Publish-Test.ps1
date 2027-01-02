@@ -8,6 +8,11 @@ $out = [IO.Directory]::CreateDirectory($OutDir).FullName
 $app = Join-Path $out $name
 $zip = "$app.zip"
 if ((Test-Path -LiteralPath $app) -or (Test-Path -LiteralPath $zip)) { throw 'Output exists' }
+if ($Desktop) {
+    # Unique assembly name, same RID, SDK, engine packages and models directory.
+    dotnet publish (Join-Path $root 'src/LiveTraductor.csproj') -c Release -r win-x64 --self-contained true -p:AssemblyName=LiveTraductor.Cli -p:DebugType=None -o $app
+    if ($LASTEXITCODE) { throw 'CLI publish failed' }
+}
 dotnet publish (Join-Path $root "$project/LiveTraductor.csproj") -c Release -r win-x64 --self-contained true -p:DebugType=None -o $app
 if ($LASTEXITCODE) { throw 'Publish failed' }
 foreach ($file in 'LiveTraductor.exe','coreclr.dll','NAudio.Wasapi.dll','runtimes/win-x64/whisper.dll','runtimes/vulkan/win-x64/ggml-vulkan-whisper.dll','runtimes/win-x64/native/avx2/llama.dll','runtimes/win-x64/native/vulkan/ggml-vulkan.dll') {
@@ -15,6 +20,9 @@ foreach ($file in 'LiveTraductor.exe','coreclr.dll','NAudio.Wasapi.dll','runtime
 }
 [void][IO.Directory]::CreateDirectory((Join-Path $app 'scripts'))
 [void][IO.Directory]::CreateDirectory((Join-Path $app 'docs'))
+foreach ($lang in 'en','es') {
+    Copy-Item -LiteralPath (Join-Path $root "qa/baseline-$lang.txt") -Destination (Join-Path $app "docs/baseline-$lang.txt")
+}
 foreach ($file in 'README.md','docs/plan.md','docs/models.md','docs/measurements.md','scripts/Get-Models.ps1') {
     Copy-Item -LiteralPath (Join-Path $root $file) -Destination (Join-Path $app $file)
 }

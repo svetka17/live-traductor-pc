@@ -1,0 +1,7 @@
+Open the database.
+Do not delete the backup.
+No.
+We use SQL Server and Python to process the data.
+The system checks every message before sending it to the server.
+Check the network connection and restart the service.
+There are seventeen files and seven users.

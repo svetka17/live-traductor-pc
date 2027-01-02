@@ -1,4 +1,5 @@
 using System.Diagnostics.Tracing;
+if (args is ["--mt-probe", var folder]) { await GraphTest.Run(folder); return; }
 if (args is ["--asr-worker", var filename, var language]) { Environment.ExitCode = GpuSpeech.Serve(filename, language); return; }
 if (args.Length is < 1 or > 2) throw new ArgumentException("Expected synthetic greeting WAV.");
 using var network = new NetworkAudit();
