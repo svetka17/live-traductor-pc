@@ -35,7 +35,7 @@ public partial class MainWindow
                 "Включение микрофона", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
             return null;
         return new ConversationOptions(kind, output, mic, profile, pair, transcribe, hold, ShortPause.IsChecked == true,
-            SpeechGpu.IsChecked == true, Sensitive.IsChecked == true, !transcribe && !ModelFiles.IsOpus(profile) && Connected.IsChecked == true);
+            SpeechGpu.IsChecked == true, Sensitive.IsChecked == true, !transcribe && !ModelFiles.IsOpus(profile) && Connected.IsChecked == true, UseKv);
     }
 
     void ShowState(string message)
@@ -133,6 +133,7 @@ public partial class MainWindow
             ModelFiles.Small => "Small", ModelFiles.SmallEn => "Small.en", _ => "Base"
         };
         string mt = ModelFiles.IsOpus(options.Profile) ? "OPUS" : "Hy-MT3";
+        if (options.Kv) mt += " · KV";
         ActivePair.Text = options.Transcribe ? $"{from} · {asr} · без перевода" : $"{from} {arrow} {to} · {asr} + {mt}";
         void Ui(Action action) => Dispatcher.InvokeAsync(() =>
         {

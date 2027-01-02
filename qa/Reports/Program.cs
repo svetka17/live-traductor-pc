@@ -168,3 +168,20 @@ baseline.Accept(row);
 baseline.Clear(false);
 baseline.FinishPending(final with { TranslationStats = m });
 Check(Of(await baseline.SnapshotAsync(),"pair").Length == 0,"MT clear rejects late stop metadata");
+
+var cache = new TestJournal();
+cache.Begin(1, es, false);
+cache.Accept(final with { TranslationStats = m with { kv_cache_requested = false, kv_cache_actually_used = false, kv_cache_steps = 0 } });
+cache.End("completed");
+cache.Begin(2, es with { Kv = true }, false);
+cache.Accept(row);
+var pending = cache.SnapshotAsync();
+cache.Accept(final with { TranslationStats = m with { kv_cache_requested = true, kv_cache_actually_used = true, kv_cache_steps = 3 } });
+cache.End("completed");
+var saved = await cache.SnapshotAsync();
+Check(Of(await pending,"session")[1]["translation_settings"]!["kv_cache_actually_used"] == null &&
+    (bool?)Of(saved,"session")[0]["translation_settings"]!["kv_cache_requested"] == false &&
+    (bool?)Of(saved,"session")[1]["translation_settings"]!["kv_cache_actually_used"] == true &&
+    (int?)Of(saved,"pair")[1]["translation_metrics"]!["kv_cache_steps"] == 3 &&
+    (int?)Of(saved,"session_summary")[1]["translation_summary"]!["kv_cache_used_requests"] == 1,
+    "KV baseline and requested, pending vs observed, no cross-session overwrite");

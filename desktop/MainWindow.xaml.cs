@@ -31,7 +31,7 @@ public partial class MainWindow : Window
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd, int id);
 
     sealed record Preferences(int From, int To, int Profile, bool Original, double Size, double Shade, int Color,
-        bool Pinned = false, int Acceleration = 0, bool ShortPause = false, bool SpeechGpu = false, bool Sensitive = false, bool Connected = false);
+        bool Pinned = false, int Acceleration = 0, bool ShortPause = false, bool SpeechGpu = false, bool Sensitive = false, bool Connected = false, bool Kv = false);
     sealed record HistoryLine(int Run, Caption Line)
     {
         public string Original => Line.Original;
@@ -86,6 +86,7 @@ public partial class MainWindow : Window
         SpeechGpu.IsChecked = settings.SpeechGpu;
         Sensitive.IsChecked = settings.Sensitive;
         Connected.IsChecked = settings.Connected;
+        KvCache.IsChecked = settings.Kv;
         initialized = true;
         ModeChanged(this, null!);
         Status.Text = HasProfile ? "Выберите источник и нажмите «Старт»." : PickProfile;
@@ -171,6 +172,8 @@ public partial class MainWindow : Window
     void ProfileChanged(object sender, RoutedEventArgs e)
     {
         if (!initialized) return;
+        KvCache.Visibility = HasProfile && AsrOnly.IsChecked != true && ModelFiles.IsOpus(Profiles[Profile.SelectedIndex])
+            ? Visibility.Visible : Visibility.Collapsed;
         Compute.Visibility = Connected.Visibility = Profile.SelectedIndex is 0 or 7 or 8 && AsrOnly.IsChecked != true
             ? Visibility.Visible : Visibility.Collapsed;
         if (!HasProfile) Status.Text = PickProfile;
@@ -191,6 +194,9 @@ public partial class MainWindow : Window
         if (name == "--hy") return Compute.SelectedIndex == 1 ? "--auto" : "--vulkan";
         return name + (Compute.SelectedIndex == 1 ? "-auto" : "-vulkan");
     }
+
+    bool UseKv => KvCache.IsChecked == true && KvCache.Visibility == Visibility.Visible;
+    string ModelCommand() => $@".\scripts\Get-Models.ps1 -AppDir . -Profile {DownloadProfile()}" + (UseKv ? " -Kv" : "");
 
     string DownloadProfile()
     {
@@ -218,9 +224,9 @@ public partial class MainWindow : Window
         if (run != null || readingDevices) return;
         if (!HasProfile) { ShowState(PickProfile); return; }
         var folder = Path.Combine(AppContext.BaseDirectory, "models");
-        var files = ModelFiles.Required(SelectedProfile(), true, AsrOnly.IsChecked != true, Codes[From.SelectedIndex]).ToArray();
+        var files = ModelFiles.Required(SelectedProfile(), true, AsrOnly.IsChecked != true, Codes[From.SelectedIndex], UseKv).ToArray();
         var missing = files.Where(f => !File.Exists(Path.Combine(folder, f))).Sum(ModelFiles.Size);
-        var command = $@".\scripts\Get-Models.ps1 -AppDir . -Profile {DownloadProfile()}";
+        var command = ModelCommand();
         var answer = MessageBox.Show(this,
             "Выбранный комплект\n" + string.Join("\n", files) +
             $"\n\nДа — проверить SHA-256 и скачать недостающее с huggingface.co по HTTPS (до {Math.Ceiling(missing / 1000000d)} МБ)." +
@@ -433,7 +439,7 @@ public partial class MainWindow : Window
         {
             var prefs = new Preferences(From.SelectedIndex, To.SelectedIndex, Profile.SelectedIndex,
                 ShowOriginal.IsChecked == true, Size.Value, Shade.Value, ColorChoice.SelectedIndex,
-                Pin.IsChecked == true, Compute.SelectedIndex, ShortPause.IsChecked == true, SpeechGpu.IsChecked == true, Sensitive.IsChecked == true, Connected.IsChecked == true);
+                Pin.IsChecked == true, Compute.SelectedIndex, ShortPause.IsChecked == true, SpeechGpu.IsChecked == true, Sensitive.IsChecked == true, Connected.IsChecked == true, KvCache.IsChecked == true);
             File.WriteAllText(SettingsPath, JsonSerializer.Serialize(prefs));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
@@ -446,7 +452,7 @@ public partial class MainWindow : Window
         {
             string path = Path.Combine(dir.FullName, "Снимок.txt");
             journal.Begin(++generation, new ConversationOptions("replay", "secret.wav", "secret-device",
-                "--small", Direction.Default, false, false), false);
+                "--small", Direction.Default, false, false, Kv: true), false);
             var draft = new Caption("replay", 1, DateTime.Now, "Número uno", null, false, -1,
                 new StageTimes(-1, 17, 88, null, null), false, 0, 24000, "pause",
                 new ClipTrace(11, 1, journal.Epoch, 440, new Execution("cpu", "cpu")));
@@ -455,7 +461,7 @@ public partial class MainWindow : Window
             {
                 if (!name.EndsWith("_ES-RU_Small-OPUS_CPU.txt")) throw new InvalidOperationException();
                 ShowLine(draft with { Final = true, Translation = "Число один",
-                    TranslationStats = new("ok", "eos", 4, 2, 0, 1, 2, 10, 5, 14, 200, 3, null, 1) });
+                    TranslationStats = new("ok", "eos", 4, 2, 0, 1, 2, 10, 5, 14, 200, 3, null, 1, true, true, 2) });
                 return path;
             };
             Export.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -470,7 +476,7 @@ public partial class MainWindow : Window
             Export.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await smokeExport!;
             text = await File.ReadAllTextAsync(path);
-            if (!text.Contains("\"ttft_ms\":5") || !text.Contains("\"kv_cache_actually_used\":false") ||
+            if (!text.Contains("\"ttft_ms\":5") || !text.Contains("\"kv_cache_actually_used\":true") || !text.Contains("\"kv_cache_steps\":2") ||
                 !text.Contains("\"decoder_iterations\":3") || !text.Contains("\"session_summary\""))
                 throw new InvalidOperationException();
             ClearClick(this, new RoutedEventArgs());
@@ -546,19 +552,23 @@ public partial class MainWindow : Window
         if (SelectedProfile() != "--small" || DownloadProfile() != "Small" || Connected.IsVisible)
             throw new InvalidOperationException();
         From.SelectedIndex = 2;
-        if (DownloadProfile() != "SmallEn") throw new InvalidOperationException();
+        if (DownloadProfile() != "SmallEn" || UseKv || KvCache.Visibility != Visibility.Visible)
+            throw new InvalidOperationException();
+        KvCache.IsChecked = true;
+        if (!UseKv || !ModelCommand().EndsWith("SmallEn -Kv")) throw new InvalidOperationException();
         Profile.SelectedIndex = 6;
         if (DownloadProfile() != "EnglishSmall") throw new InvalidOperationException();
         AsrOnly.IsChecked = true;
-        if (SelectedProfile() != "--small-en" || DownloadProfile() != "EnglishSmallAsr")
+        if (UseKv || ModelCommand().EndsWith(" -Kv") || SelectedProfile() != "--small-en" || DownloadProfile() != "EnglishSmallAsr")
             throw new InvalidOperationException();
         AsrOnly.IsChecked = false;
         Profile.SelectedIndex = 8;
         Compute.SelectedIndex = 2;
-        if (SelectedProfile() != "--small-en-hy-vulkan" || DownloadProfile() != "EnglishSmallHy" ||
+        if (UseKv || SelectedProfile() != "--small-en-hy-vulkan" || DownloadProfile() != "EnglishSmallHy" ||
             Connected.Visibility != Visibility.Visible) throw new InvalidOperationException();
         From.SelectedIndex = 0;
         if (HasProfile) throw new InvalidOperationException();
+        KvCache.IsChecked = false;
         Profile.SelectedIndex = 7;
         Compute.SelectedIndex = 1;
         if (SelectedProfile() != "--small-hy-auto" || DownloadProfile() != "SmallHy") throw new InvalidOperationException();

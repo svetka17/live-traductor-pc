@@ -63,7 +63,7 @@ sealed class Conversation(ConversationOptions options, Action<Caption> caption, 
     {
         stop.Token.ThrowIfCancellationRequested();
         long id = 0;
-        var engine = new Session(true, !transcribe, options.Profile, Stopwatch.StartNew(), pair, options.SpeechGpu)
+        var engine = new Session(true, !transcribe, options.Profile, Stopwatch.StartNew(), pair, options.SpeechGpu, options.Kv)
         {
             Connected = options.Connected,
             Sensitive = options.Sensitive,

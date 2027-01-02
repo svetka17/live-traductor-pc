@@ -31,6 +31,12 @@ assert not run("--tiny-en", "--pair", "es-ru", "--connected", "--replay", "missi
 assert not run("--asr-worker", "ggml-small.en-q5_1.bin", "es", expected=2, stdin="")
 assert not run("--small-en-hy", "--pair", "ru-es", "--session", expected=2, stdin="")
 assert not run("--small", "--pair", "en-es", "--session", expected=2, stdin="")
+assert "--kv" in help_text
+assert not run("--hy", "--kv", "--session", expected=2, stdin="")
+assert not run("--opus", "--kv", "--wav-session", "--transcribe", expected=2, stdin="")
+if not (exe.parent / "models").exists():
+    for language in ("es-ru", "en-ru"):
+        assert not run("--opus", "--pair", language, "--kv", "--session", expected=2, stdin="")
 assert not run("--text", " ", expected=2)
 assert not run("--text", "Buenos", "--repeat", "0", expected=2)
 assert not run("--wav", "nonexistent-file.wav", expected=1)

@@ -1,8 +1,12 @@
 param(
     [Parameter(Mandatory)][string]$AppDir,
-    [ValidateSet('Hy', 'Opus', 'Tiny', 'OpusEn', 'TinyEn', 'BaseAsr', 'TinyAsr', 'EnglishBase', 'EnglishTiny', 'EnglishBaseAsr', 'EnglishTinyAsr', 'Small', 'SmallEn', 'EnglishSmall', 'SmallHy', 'EnglishSmallHy', 'SmallAsr', 'EnglishSmallAsr', 'All')][string]$Profile = 'Hy'
+    [ValidateSet('Hy', 'Opus', 'Tiny', 'OpusEn', 'TinyEn', 'BaseAsr', 'TinyAsr', 'EnglishBase', 'EnglishTiny', 'EnglishBaseAsr', 'EnglishTinyAsr', 'Small', 'SmallEn', 'EnglishSmall', 'SmallHy', 'EnglishSmallHy', 'SmallAsr', 'EnglishSmallAsr', 'All')][string]$Profile = 'Hy',
+    [switch]$Kv
 )
 $ErrorActionPreference = 'Stop'
+if ($Kv -and $Profile -notin 'Tiny','Opus','Small','TinyEn','OpusEn','EnglishTiny','EnglishBase','SmallEn','EnglishSmall','All') {
+    throw 'KV Cache requires an OPUS translation profile.'
+}
 $ProgressPreference = 'SilentlyContinue'
 $folder = Join-Path (Resolve-Path -LiteralPath $AppDir).Path 'models'
 [void][IO.Directory]::CreateDirectory($folder)
@@ -58,6 +62,7 @@ if ($Profile -in 'Tiny','Opus','Small','All') {
     Get-VerifiedModel "$repo/vocab.json" 'd81cea81bca9898107f3eb07dfaed23252d4f922dec7552af7039a821a756db1'
     Get-VerifiedModel "$repo/onnx/encoder_model_quantized.onnx" '04702c95f2380c074b9458735fffe44b095ef1a7632f0e13a7f7c7440d995241'
     Get-VerifiedModel "$repo/onnx/decoder_model_quantized.onnx" '648cc96da4127a7ad9623e0d7f6da5c103a4438c64c697cb4fe9ff76148f7819'
+    if ($Kv) { Get-VerifiedModel "$repo/onnx/decoder_with_past_model_quantized.onnx" 'e45661b741c29deffac10e90913b2ce2810b11669c9124b3a79410eeab5f3f02' }
 }
 
 if ($Profile -in 'TinyEn','OpusEn','EnglishTiny','EnglishBase','SmallEn','EnglishSmall','All') {
@@ -68,4 +73,5 @@ if ($Profile -in 'TinyEn','OpusEn','EnglishTiny','EnglishBase','SmallEn','Englis
     Get-VerifiedModel "$repo/vocab.json" '5cf0d95d930d8d3e783c9e2f46a72f08b43a18060dab4ddefbcb66a733efedcb'
     Get-VerifiedModel "$repo/onnx/encoder_model_quantized.onnx" '97f28d8295d231b7da721ded06fa8c034787df2122cd8f85b904abdc4d15bd53'
     Get-VerifiedModel "$repo/onnx/decoder_model_quantized.onnx" '7e4e602c31130176b086cd4bf31d6d08d44a6a367617e910870e0ea3e5408574'
+    if ($Kv) { Get-VerifiedModel "$repo/onnx/decoder_with_past_model_quantized.onnx" '7946cca821e951629360b4bd12e7965318f777c06c4f0d5443c82197b3b8f169' }
 }

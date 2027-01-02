@@ -23,7 +23,7 @@ sealed class TestJournal
     public bool HasData => cycles.Count != 0;
 
     sealed record Settings(string Kind, Direction Pair, string Profile, bool Only, bool Hold,
-        bool Gpu, bool Sensitive, bool Context)
+        bool Gpu, bool Sensitive, bool Context, bool Kv)
     {
         public string Speech => ModelFiles.SpeechModel(Profile);
         public string Asr => Speech switch
@@ -70,7 +70,8 @@ sealed class TestJournal
     {
         var c = new Settings(options.Kind, options.Pair, options.Profile, options.Transcribe,
             options.Kind == "dialog" && options.Hold, options.SpeechGpu, options.Sensitive,
-            options.Connected && !options.Transcribe && !ModelFiles.IsOpus(options.Profile));
+            options.Connected && !options.Transcribe && !ModelFiles.IsOpus(options.Profile),
+            options.Kv && !options.Transcribe && ModelFiles.IsOpus(options.Profile));
         int n = cycles.LastOrDefault() is { } prior && prior.Session == id ? prior.Number + 1 : 1;
         active = new Cycle(id, n, c, n == 1 ? "start" : "resume", quick);
         cycles.Add(active);
@@ -182,7 +183,8 @@ sealed class TestJournal
             .Concat(c.Rows.Values.Select(r => r.Trace?.Engines.Mt)).OfType<string>();
         write(new { type = "session", session, cycle, reason = c.Reason, started = c.Start, ended = c.End,
             state = c.State, failure = c.Failure, build = Build, mode = p.Kind,
-            translation_settings = MtDiagnostics.Settings(p.Profile, p.Pair.From, p.Only, evidence),
+            translation_settings = MtDiagnostics.Settings(p.Profile, p.Pair.From, p.Only, evidence, p.Kv,
+                c.Rows.Values.Select(r => r.TranslationStats).OfType<MtMeasurement>()),
             profile = p.Profile, asr = p.Asr, asr_file = p.Speech, mt = p.Mt,
             asr_request = p.Gpu ? "vulkan" : "cpu", mt_request = p.MtRequest,
             context_hy = p.Context, quiet = p.Sensitive, rms = p.Sensitive ? .0015 : .008,

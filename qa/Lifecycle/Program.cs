@@ -84,7 +84,7 @@ sealed class Session : IDisposable
     public string Backend => "test";
     public Direction Pair { get; }
     public Action<Caption>? Updated { get; init; }
-    public Session(bool audio, bool translate, string profile, Stopwatch timer, Direction pair, bool gpu)
+    public Session(bool audio, bool translate, string profile, Stopwatch timer, Direction pair, bool gpu, bool kv)
     {
         Pair = pair;
         Loaded++;

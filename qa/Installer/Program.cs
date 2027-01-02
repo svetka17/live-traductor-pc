@@ -32,6 +32,16 @@ foreach (string profile in new[] { "--small", "--small-en", "--small-hy", "--sma
     }
 }
 Console.WriteLine("PASS Small ASR-only, OPUS and Hy combinations");
+foreach (string lang in new[] { "es", "en" })
+{
+    var off = ModelFiles.Required("--opus", false, true, lang).ToArray();
+    var on = ModelFiles.Required("--opus", false, true, lang, true).ToArray();
+    if (off.Length != 4 || on.Length != 5 ||
+        on.Except(off).Single() != ModelFiles.OpusFolder(lang) + "/" + ModelFiles.Past ||
+        ModelFiles.Required("--opus", true, false, lang, true).Count() != 1)
+        throw new Exception("KV must be opt-in and language specific");
+}
+Console.WriteLine("PASS opt-in split decoder ES and EN");
 var progress = new Progress<string>();
 var folder = Directory.CreateTempSubdirectory("Модели с пробелами ");
 try
