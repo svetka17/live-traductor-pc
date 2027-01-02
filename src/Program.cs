@@ -89,6 +89,7 @@ try
 
     if (args is ["--help"])
     {
+        Console.WriteLine("MT diagnostics on stderr: mt_json per request, mt_summary_json at exit (LiveTraductor/2).");
         Console.WriteLine("После профиля можно задать --pair es-ru, en-ru, ru-es, ru-en, es-en или en-es.");
         Console.WriteLine("LiveTraductor [PROFILE] [--pair es-ru] [--quiet] [--connected] (--live (loopback | mic) (default | ID) [seconds] | --replay FILE | --paced FILE) [--transcribe]");
         Console.WriteLine("LiveTraductor --devices | --probe (loopback | mic) (default | ID) [seconds]");

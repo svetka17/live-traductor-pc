@@ -6,7 +6,7 @@ using System.Text;
 
 interface ITranslator : IDisposable
 {
-    Task<string> TranslateAsync(string text, CancellationToken token);
+    Task<string> TranslateAsync(string text, CancellationToken token, MtProbe? probe = null);
 }
 
 sealed class HyTranslator : ITranslator
@@ -63,15 +63,15 @@ sealed class HyTranslator : ITranslator
         }
     }
 
-    public Task<string> TranslateAsync(string text, CancellationToken token) => Infer(text, null, token);
+    public Task<string> TranslateAsync(string text, CancellationToken token, MtProbe? probe = null) => Infer(text, null, token, probe);
 
-    public async Task<string> TranslateCurrent(string text, string? previous, string? lastResult, CancellationToken token)
+    public async Task<string> TranslateCurrent(string text, string? previous, string? lastResult, CancellationToken token, MtProbe? probe = null)
     {
         if (previous != null && lastResult != null && previous != text)
         {
             try
             {
-                var result = await Infer(text, previous, token);
+                var result = await Infer(text, previous, token, probe);
                 if (!Lecture.Echo(result, lastResult))
                     return result;
             }
@@ -79,11 +79,12 @@ sealed class HyTranslator : ITranslator
             token.ThrowIfCancellationRequested();
             Console.Error.WriteLine("context_retry=1");
         }
-        return await TranslateAsync(text, token);
+        return await TranslateAsync(text, token, probe);
     }
 
-    async Task<string> Infer(string text, string? background, CancellationToken token)
+    async Task<string> Infer(string text, string? background, CancellationToken token, MtProbe? probe)
     {
+        probe?.Attempt();
         // One turn of this GGUF's tokenizer.chat_template. This GGUF sets add_bos_token=false.
         if (text.Length > 400 || text.Contains("<｜"))
             throw new InvalidDataException("Сократите фразу до 400 символов и исключите служебные маркеры.");
@@ -106,12 +107,20 @@ sealed class HyTranslator : ITranslator
         int count = 0;
         await foreach (var piece in executor.InferAsync(prompt, options, token))
         {
+            probe?.Chunk(piece);
             if (++count >= options.MaxTokens)
+            {
+                if (probe != null) probe.Reason = "chunk_limit";
                 throw new InvalidDataException("Превышен лимит перевода. Сократите фразу.");
+            }
             output.Append(piece);
         }
         var result = output.ToString().Trim();
-        if (result.Length == 0) throw new InvalidDataException("Модель вернула пустой перевод.");
+        if (result.Length == 0)
+        {
+            if (probe != null) probe.Reason = "empty_output";
+            throw new InvalidDataException("Модель вернула пустой перевод.");
+        }
         return result;
     }
 

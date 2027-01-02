@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 
 // One serial consumer owns the native contexts for the entire run.
 // Only opt-in Hy translation can see the preceding successful source in this capture.
@@ -34,6 +35,8 @@ sealed class Session : IDisposable
     };
     readonly Stopwatch total;
     readonly Direction direction;
+    readonly string selectedProfile;
+    readonly List<MtMeasurement> cliMeasurements = [];
     public Action<Caption>? Updated { get; init; }
     int count;
     public bool Connected { get; init; }
@@ -49,6 +52,7 @@ sealed class Session : IDisposable
 
     public Session(bool audio, bool translate, string profile, Stopwatch clock, Direction? languages = null, bool speechGpu = false)
     {
+        selectedProfile = profile;
         direction = languages ?? Direction.Default;
         direction.Validate(translate, profile);
         total = clock;
@@ -145,37 +149,56 @@ sealed class Session : IDisposable
             Console.WriteLine($"{direction.From.ToUpperInvariant()}  {text}");
         }
         var mtStart = timer.ElapsedMilliseconds;
+        MtMeasurement? stats = null;
+        void Emit(MtMeasurement value)
+        {
+            cliMeasurements.Add(value);
+            Console.Error.WriteLine("mt_json=" + JsonSerializer.Serialize(new
+            {
+                schema = MtDiagnostics.Schema, run = i, segment = id ?? i,
+                source_lang = direction.From, target_lang = direction.To,
+                mt_backend = Engines.Mt, translation_metrics = value
+            }));
+        }
         if (translator != null)
         {
             string translated;
+            var probe = new MtProbe();
             try
             {
                 string sourceText = Connected && translator is HyTranslator ? Lecture.ForTranslation(text) : text;
                 if (Connected && translator is HyTranslator hy)
                 {
                     var prior = context.Previous(clip, speechEnd);
-                    translated = await hy.TranslateCurrent(sourceText, prior.Source, prior.Result, token);
+                    translated = await hy.TranslateCurrent(sourceText, prior.Source, prior.Result, token, probe);
                     context.Remember(sourceText, translated, clip, speechEnd);
                 }
-                else translated = await translator.TranslateAsync(sourceText, token);
+                else translated = await translator.TranslateAsync(sourceText, token, probe);
+                token.ThrowIfCancellationRequested();
             }
-            catch (InvalidDataException) when (id.HasValue && Updated != null)
+            catch (Exception ex)
             {
+                bool cancelled = ex is OperationCanceledException;
+                var partial = probe.Finish(cancelled ? "cancelled" : "error");
+                if (Updated == null) Emit(partial);
+                if (Updated != null && id.HasValue)
+                    Updated(caption with { Final = true, LatencyMs = Age(), TranslationStats = partial,
+                        Times = stages with { Mt = timer.ElapsedMilliseconds - mtStart } });
+                if (ex is not InvalidDataException || !id.HasValue || Updated == null) throw;
                 ResetContext();
                 Interlocked.Increment(ref Failures);
                 Console.Error.WriteLine($"source={source} id={id} mt_failed=1");
-                Updated(caption with { Final = true, LatencyMs = Age(),
-                    Times = stages with { Mt = timer.ElapsedMilliseconds - mtStart } });
                 return;
             }
-            token.ThrowIfCancellationRequested();
-            Updated?.Invoke(caption with { Translation = translated, Final = true, LatencyMs = Age(),
+            stats = probe.Finish("ok");
+            Updated?.Invoke(caption with { Translation = translated, Final = true, LatencyMs = Age(), TranslationStats = stats,
                 Times = stages with { Mt = timer.ElapsedMilliseconds - mtStart } });
             if (Updated == null) Console.WriteLine($"{direction.To.ToUpperInvariant()}  {translated}");
         }
         Interlocked.Increment(ref Done);
         var elapsed = timer.ElapsedMilliseconds;
         var finalAge = Age();
+        if (Updated == null && stats != null) Emit(stats);
         using var process = Process.GetCurrentProcess();
         Console.Error.WriteLine($"run={i} first_segment_ms={first} asr_ms={asr} mt_ms={elapsed - mtStart} " +
             $"elapsed_ms={elapsed} total_ms={total.ElapsedMilliseconds} peak_mib={process.PeakWorkingSet64 / 1048576} " +
@@ -186,5 +209,12 @@ sealed class Session : IDisposable
     {
         try { translator?.Dispose(); }
         finally { recognizer?.Dispose(); }
+        if (cliMeasurements.Count != 0)
+        {
+            var settings = MtDiagnostics.Settings(selectedProfile, direction.From, false, [Engines.Mt]);
+            var metrics = MtDiagnostics.Summary(cliMeasurements, MtDiagnostics.PeakMiB());
+            Console.Error.WriteLine("mt_summary_json=" + JsonSerializer.Serialize(new
+                { schema = MtDiagnostics.Schema, translation_settings = settings, translation_summary = metrics }));
+        }
     }
 }

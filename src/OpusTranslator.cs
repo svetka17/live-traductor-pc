@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.Tokenizers;
 using System.Text;
@@ -26,7 +27,7 @@ sealed class OpusTranslator : ITranslator
         using var spm = File.OpenRead(FilePath("source.spm"));
         tokenizer = SentencePieceTokenizer.Create(spm, false, false);
         vocab = JsonSerializer.Deserialize<Dictionary<string, int>>(File.ReadAllBytes(FilePath("vocab.json")))!;
-        start = language == "en" ? 62517 : 63429;
+        start = MtDiagnostics.VocabularySize(language) - 1;
         if (vocab.Count != start + 1 || vocab.GetValueOrDefault("<pad>") != start ||
             vocab.GetValueOrDefault("<unk>") != 1 || vocab.GetValueOrDefault("</s>", -1) != 0)
             throw new InvalidDataException("Неверный словарь OPUS. Проверьте профиль и SHA-256.");
@@ -41,18 +42,24 @@ sealed class OpusTranslator : ITranslator
 
     static OrtValue Row(long[] values) => OrtValue.CreateTensorValueFromMemory(values, [1, values.Length]);
 
-    public Task<string> TranslateAsync(string text, CancellationToken token)
+    public Task<string> TranslateAsync(string text, CancellationToken token, MtProbe? probe = null)
     {
+        probe?.Attempt();
         if (text.Length > 400) throw new InvalidDataException("Сократите исходную фразу.");
+        long tokenizeAt = Stopwatch.GetTimestamp();
         var ids = tokenizer.EncodeToTokens(text.Normalize(NormalizationForm.FormKC), out _)
             .Select(t => (long)vocab.GetValueOrDefault(t.Value, 1)).Append(0L).ToArray();
+        probe?.Tokenized(tokenizeAt, ids);
         if (ids.Length > 256) throw new InvalidDataException("Сократите исходную фразу.");
         using var input = Row(ids);
         using var mask = Row(Enumerable.Repeat(1L, ids.Length).ToArray());
         using var run = new RunOptions();
+        long encoderAt = Stopwatch.GetTimestamp();
         using var hidden = encoder.Run(run, ["input_ids", "attention_mask"], [input, mask], ["last_hidden_state"]);
+        probe?.Encoded(encoderAt);
         var generated = new List<long> { start };
         var result = new StringBuilder();
+        probe?.StartDecoder();
         while (generated.Count <= 128)
         {
             token.ThrowIfCancellationRequested();
@@ -64,15 +71,21 @@ sealed class OpusTranslator : ITranslator
             int best = 0;
             for (int i = 1; i < scores.Length; i++)
                 if (scores[i] > scores[best]) best = i;
+            probe?.Selected(best);
             if (best == 0)
             {
                 var translation = result.ToString().Replace('▁', ' ').Trim();
-                if (translation.Length == 0) throw new InvalidDataException("Пустой перевод OPUS.");
+                if (translation.Length == 0)
+                {
+                    if (probe != null) probe.Reason = "empty_output";
+                    throw new InvalidDataException("Пустой перевод OPUS.");
+                }
                 return Task.FromResult(translation);
             }
             generated.Add(best);
             result.Append(pieces[best]);
         }
+        if (probe != null) probe.Reason = "length_limit";
         throw new InvalidDataException("OPUS исчерпал лимит. Сократите фразу.");
     }
 

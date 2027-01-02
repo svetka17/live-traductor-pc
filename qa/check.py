@@ -23,7 +23,8 @@ def write_wave(file, rate, samples):
         stream.writeframes(samples)
 
 
-assert "--wav" in run("--help")
+help_text = run("--help")
+assert "--wav" in help_text and "mt_summary_json" in help_text
 assert not run("--asr-worker", "ggml-base.en.bin", "es", expected=2, stdin="")
 assert not run("--asr-worker", "ggml-tiny.en.bin", "ru", expected=2, stdin="")
 assert not run("--tiny-en", "--pair", "es-ru", "--connected", "--replay", "missing.wav", expected=2)

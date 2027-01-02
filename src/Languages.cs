@@ -35,8 +35,13 @@ sealed record Direction(string From, string To)
 sealed record Execution(string Asr, string Mt);
 sealed record ClipTrace(long Capture, long Clip, int Epoch, int PauseMs, Execution Engines);
 
+sealed record MtMeasurement(string status, string finish_reason, int? input_tokens, int? output_tokens,
+    int? unknown_tokens, double? tokenization_ms, double? encoder_ms, double? decoder_ms, double? ttft_ms,
+    double total_translation_ms, double? generation_tokens_per_second, int? decoder_iterations,
+    double? first_chunk_ms, int attempts);
+
 sealed record Caption(string Source, long Id, DateTime Time, string Original, string? Translation,
-    bool Final, long LatencyMs, StageTimes? Times = null, bool Transcript = false, long? StartSample = null, long? EndSample = null, string? Boundary = null, ClipTrace? Trace = null);
+    bool Final, long LatencyMs, StageTimes? Times = null, bool Transcript = false, long? StartSample = null, long? EndSample = null, string? Boundary = null, ClipTrace? Trace = null, MtMeasurement? TranslationStats = null);
 
 sealed record StageTimes(long Wait, long Queue, long Asr, long? Mt, long? SpeechEnd)
 {
