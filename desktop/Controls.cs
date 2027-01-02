@@ -139,7 +139,7 @@ public partial class MainWindow
             if (id == generation && run != null) action();
         });
         run = new Conversation(options,
-            line => Ui(() => { if (!stopping) ShowLine(line, id); }),
+            line => Ui(() => { if (!stopping) ShowLine(line, id); else journal.FinishPending(line); }),
             state => Ui(() => Meter(state)), backend => Ui(() => Ready(backend)))
         {
             HistoryEpoch = () => journal.Epoch,

@@ -114,3 +114,57 @@ book.StopPaused();
 var only = (await book.SnapshotAsync());
 Check((string?)Of(only,"pair")[0]["state"] == "transcript" && Of(only,"source")[0]["to"] == null &&
     (string?)Of(only,"session")[0]["state"] == "stopped_after_pause", "transcript only and stop while paused");
+
+var baseline = new TestJournal();
+var m = new MtMeasurement("ok", "eos", 7, 3, 1, 1, 2, 6, 4, 10, 500, 4, null, 1);
+baseline.Begin(1, es, false);
+baseline.Accept(row);
+var frozen = baseline.SnapshotAsync();
+baseline.Accept(final with { TranslationStats = m });
+baseline.End("paused");
+baseline.Begin(1, es, false);
+for (int i=2; i<=20; i++) baseline.Accept(final with { Id = i, TranslationStats = m with { total_translation_ms = i*10 } });
+baseline.Accept(row with { Id = 21 });
+baseline.FinishPending(row with { Id = 21, Final = true, TranslationStats = m with { status = "cancelled", finish_reason = "cancelled" } });
+baseline.Accept(final with { Id = 22, Translation = null, TranslationStats = m with { status = "error", finish_reason = "length_limit" } });
+baseline.End("stopped");
+baseline.Begin(2, en, false);
+baseline.Accept(line with { TranslationStats = m });
+baseline.End("completed");
+baseline.Begin(3, dialog, false);
+var hy = new MtProbe();
+hy.Attempt();
+hy.Chunk("");
+hy.Chunk("тест");
+hy.Attempt();
+baseline.Accept(line with { TranslationStats = hy.Finish("ok"), Trace = new ClipTrace(4,1,0,440,new("cpu","vulkan0_requested")) });
+baseline.End("completed");
+var report = await baseline.SnapshotAsync();
+var headers = Of(report,"session").Select(x => x["translation_settings"]!).ToArray();
+var summaries = Of(report,"session_summary");
+var combined = summaries[0]["translation_summary"]!;
+var d = combined["total_translation_ms"]!;
+Check((string?)Lines(report)[0]["schema"] == "LiveTraductor/2" &&
+    (int?)headers[0]["vocabulary_size"] == 63430 && (int?)headers[2]["vocabulary_size"] == 62518 &&
+    (int?)headers[0]["beam_size"] == 1 && (bool?)headers[0]["kv_cache_requested"] == false &&
+    (bool?)headers[0]["kv_cache_actually_used"] == false && (string?)headers[0]["backend"] == "cpu",
+    "greedy baseline ES/EN model settings and no KV");
+Check((int?)d["n"] == 20 && (int?)d["mean"] == 105 && (int?)d["p50"] == 100 &&
+    (int?)d["p95"] == 190 && (int?)d["max"] == 200 && (int?)combined["input_tokens"] == 140 &&
+    (int?)combined["output_tokens"] == 60 && (int?)combined["unknown_tokens"] == 20 &&
+    (int?)combined["errors"] == 1 && (int?)combined["cancelled"] == 1 &&
+    (string?)Of(report,"pair")[20]["state"] == "cancelled", "MT per-session sums and nearest rank across resume");
+var hyTotals = summaries[2]["translation_summary"]!;
+Check(headers[3]["kv_cache_actually_used"] == null && headers[3]["backend"] == null &&
+    hyTotals["input_tokens"] == null && hyTotals["ttft_ms"]!["mean"] == null &&
+    (int?)hyTotals["first_chunk_ms"]!["n"] == 1 && Of(only,"session")[0]["translation_settings"] == null &&
+    Of(only,"pair")[0]["translation_metrics"] == null, "MT unknown Hy values, chunk vs TTFT, ASR only");
+Check(Of(await frozen,"pair")[0]["translation_metrics"] == null &&
+    (int?)Of(report,"pair")[0]["translation_metrics"]!["decoder_iterations"] == 4,
+    "MT snapshot never gains late metrics");
+baseline.Clear(false);
+baseline.Begin(4, es, false);
+baseline.Accept(row);
+baseline.Clear(false);
+baseline.FinishPending(final with { TranslationStats = m });
+Check(Of(await baseline.SnapshotAsync(),"pair").Length == 0,"MT clear rejects late stop metadata");

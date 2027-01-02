@@ -454,7 +454,8 @@ public partial class MainWindow : Window
             smokeDestination = name =>
             {
                 if (!name.EndsWith("_ES-RU_Small-OPUS_CPU.txt")) throw new InvalidOperationException();
-                ShowLine(draft with { Final = true, Translation = "Число один" });
+                ShowLine(draft with { Final = true, Translation = "Число один",
+                    TranslationStats = new("ok", "eos", 4, 2, 0, 1, 2, 10, 5, 14, 200, 3, null, 1) });
                 return path;
             };
             Export.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -462,6 +463,15 @@ public partial class MainWindow : Window
             var text = await File.ReadAllTextAsync(path);
             if (!text.Contains("Número uno") || !text.Contains("pending") || text.Contains("Число один") ||
                 text.Contains("secret") || history.Count != 1 || !history[0].Line.Final)
+                throw new InvalidOperationException();
+            if (!text.Contains(MtDiagnostics.Schema) || !text.Contains("\"translation_metrics\":null"))
+                throw new InvalidOperationException();
+            smokeDestination = _ => path;
+            Export.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await smokeExport!;
+            text = await File.ReadAllTextAsync(path);
+            if (!text.Contains("\"ttft_ms\":5") || !text.Contains("\"kv_cache_actually_used\":false") ||
+                !text.Contains("\"decoder_iterations\":3") || !text.Contains("\"session_summary\""))
                 throw new InvalidOperationException();
             ClearClick(this, new RoutedEventArgs());
             ShowLine(draft with { Final = true, Translation = "Поздний ответ" });

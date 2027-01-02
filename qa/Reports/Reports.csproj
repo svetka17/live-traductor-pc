@@ -11,5 +11,6 @@
     <Compile Include="../../src/ModelFiles.cs" Link="ModelFiles.cs" />
     <Compile Include="../../src/Lecture.cs" Link="Lecture.cs" />
     <Compile Include="../../src/SpeechGate.cs" Link="SpeechGate.cs" />
+    <Compile Include="../../src/MtDiagnostics.cs" Link="MtDiagnostics.cs" />
   </ItemGroup>
 </Project>

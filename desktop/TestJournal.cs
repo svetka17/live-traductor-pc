@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -52,11 +51,13 @@ sealed class TestJournal
         public DateTimeOffset? End;
         public string State = "running";
         public string? Failure;
+        public long? PeakMiB;
 
         public Cycle Freeze()
         {
             var copy = (Cycle)MemberwiseClone();
             // All values are immutable. Only the collections can change after clicking Save.
+            if (End == null) copy.PeakMiB = MtDiagnostics.PeakMiB();
             copy.Rows = new(Rows);
             copy.Stats = new(Stats);
             copy.Views = new(Views);
@@ -96,6 +97,16 @@ sealed class TestJournal
         }
     }
 
+    // Stop suppresses late UI changes. Attach diagnostics only to an existing
+    // draft, never recreate a row removed by Clear or open another caption.
+    public void FinishPending(Caption line)
+    {
+        if (line.TranslationStats != null && active != null &&
+            active.Rows.TryGetValue(line.Id, out var prior) && !prior.Final &&
+            prior.Trace == line.Trace && prior.Source == line.Source)
+            Accept(line);
+    }
+
     public void Update(Health h)
     {
         if (active != null && h.Epoch == Epoch) active.Stats[h.Capture] = h;
@@ -107,6 +118,7 @@ sealed class TestJournal
         active.State = state;
         active.Failure = failure;
         active.End = DateTimeOffset.Now;
+        active.PeakMiB = MtDiagnostics.PeakMiB();
         active = null;
     }
 
@@ -140,16 +152,22 @@ sealed class TestJournal
         string name = FormattableString.Invariant($"LiveTraductor_{first.Start:yyyyMMdd_HHmmss}_{suffix}.txt");
         var output = new StringBuilder();
         void Write(object entry) => output.Append(JsonSerializer.Serialize(entry, Json)).Append("\r\n");
-        long? peak = null;
-        try { using var process = Process.GetCurrentProcess(); peak = process.PeakWorkingSet64 / 1048576; }
-        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
-        Write(new { type = "report", schema = "LiveTraductor/1", saved_at = now, build = Build,
+        long? peak = MtDiagnostics.PeakMiB();
+        Write(new { type = "report", schema = MtDiagnostics.Schema, saved_at = now, build = Build,
             notice = Warning, sample_hz = 16000, end_exclusive = true,
             live_latency = "От последнего активного кадра до получения результата окном, включая паузу и очередь",
             wav_timing = "Пакетная обработка файла. offline_queue_ms не является задержкой живой речи",
             os_version = Environment.OSVersion.Version.ToString(), arch = RuntimeInformation.ProcessArchitecture.ToString(),
             logical_cpus = Environment.ProcessorCount, process_peak_mib = peak });
-        foreach (var c in cycles) Describe(c, Write);
+        foreach (var group in cycles.GroupBy(c => c.Session))
+        {
+            foreach (var c in group) Describe(c, Write);
+            var last = group.Last();
+            var data = group.SelectMany(c => c.Rows.Values).Select(r => r.TranslationStats).OfType<MtMeasurement>();
+            Write(new { type = "session_summary", session = group.Key, cycles = group.Count(),
+                state = last.State, cycle_failures = group.Count(c => c.Failure != null),
+                translation_summary = last.Config.Only ? null : MtDiagnostics.Summary(data, last.PeakMiB) });
+        }
         return new Report(name, output.ToString());
     }
 
@@ -160,8 +178,11 @@ sealed class TestJournal
         int session = c.Session, cycle = c.Number;
         var p = c.Config;
         bool file = p.Kind == "replay";
+        var evidence = c.Stats.Values.Select(h => h.Engines?.Mt)
+            .Concat(c.Rows.Values.Select(r => r.Trace?.Engines.Mt)).OfType<string>();
         write(new { type = "session", session, cycle, reason = c.Reason, started = c.Start, ended = c.End,
             state = c.State, failure = c.Failure, build = Build, mode = p.Kind,
+            translation_settings = MtDiagnostics.Settings(p.Profile, p.Pair.From, p.Only, evidence),
             profile = p.Profile, asr = p.Asr, asr_file = p.Speech, mt = p.Mt,
             asr_request = p.Gpu ? "vulkan" : "cpu", mt_request = p.MtRequest,
             context_hy = p.Context, quiet = p.Sensitive, rms = p.Sensitive ? .0015 : .008,
@@ -197,7 +218,7 @@ sealed class TestJournal
                         lastView = view;
                     }
                     var t = row.Times;
-                    string state = !row.Final ? c.State switch
+                    string state = row.TranslationStats?.status == "cancelled" ? "cancelled" : !row.Final ? c.State switch
                     {
                         "running" => "pending", "error" => "interrupted", _ => "cancelled"
                     } : row.Transcript ? "transcript" : row.Translation == null ? "mt_error" : "done";
@@ -209,6 +230,7 @@ sealed class TestJournal
                         offline_queue_ms = file ? Ms(t?.Queue) : null, asr_ms = Ms(t?.Asr), mt_ms = Ms(t?.Mt),
                         first_text_ms = file ? null : Ms(c.FirstText[row.Id]),
                         total_ms = !file && row.Final ? Ms(row.LatencyMs) : null,
+                        translation_metrics = row.TranslationStats,
                         original = row.Original, translation = row.Translation,
                         missing_terms = row.Translation == null ? [] : Lecture.Missing(row.Original, row.Translation) });
                 }
@@ -224,6 +246,8 @@ sealed class TestJournal
             }
             bool scoped = c.Reason == "after_clear" || stats.Length == 0;
             write(new { type = "summary", session, cycle, source, captures = stats.Length,
+                translation_summary = p.Only ? null : MtDiagnostics.Summary(
+                    rows.Select(r => r.TranslationStats).OfType<MtMeasurement>(), c.PeakMiB),
                 cards = rows.Length, completed_cards = rows.Count(r => r.Final && (r.Transcript || r.Translation != null)),
                 complete = !scoped && c.End.HasValue && stats.All(h => h.Terminal),
                 scope = scoped ? "cards_only" : "capture_snapshots",
